@@ -130,6 +130,34 @@ public class NativeTypesTest : TestBase {
         Assert.Equal(new TimeOnly?[] { TimeOnly.MinValue, new TimeOnly(12, 34, 56, 789) }, read);
     }
 
+    [Theory]
+    [InlineData(ConvertedType.TIME_MILLIS, Meta.Type.INT32)]
+    [InlineData(ConvertedType.TIME_MICROS, Meta.Type.INT64)]
+    public async Task Legacy_TIME_is_upstreams_plain_DataField_by_default(ConvertedType converted, Meta.Type physical) {
+        // a TimeDataField would add the TIME logical type when the schema is written back
+        var field = new RawDataField("t", physical, false, convertedType: converted);
+        using var ms = new MemoryStream();
+        await using(ParquetWriter writer = await ParquetWriter.CreateAsync(new ParquetSchema(field), ms)) {
+            using ParquetRowGroupWriter rg = writer.CreateRowGroup();
+            if(physical == Meta.Type.INT32)
+                await rg.WriteAsync<int>(field, new int[] { 1 });
+            else
+                await rg.WriteAsync<long>(field, new long[] { 1 });
+        }
+
+        ms.Position = 0;
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(ms)) {
+            DataField read = reader.Schema.GetDataFields()[0];
+            Assert.IsNotType<TimeDataField>(read);
+            Assert.Equal(physical == Meta.Type.INT32 ? typeof(int) : typeof(long), read.ClrType);
+        }
+
+        ms.Position = 0;
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(ms, new ParquetOptions { TimeMapping = TimeMapping.TimeSpan })) {
+            Assert.IsType<TimeDataField>(reader.Schema.GetDataFields()[0]);
+        }
+    }
+
     [Fact]
     public async Task Pyarrow_times_and_halves_read_natively() {
         // data/time_and_half.parquet, pyarrow 26: time32[ms], time64[us], time64[ns] (123 ns past each microsecond), float16

@@ -358,8 +358,9 @@ static class SchemaEncoder {
                 }
 
                 df = new TimeDataField(se.Name, timeUnit, systemType) { IsAdjustedToUtc = time.IsAdjustedToUTC };
-            } else if(se.ConvertedType is ConvertedType.TIME_MILLIS or ConvertedType.TIME_MICROS) {
-                // legacy TIME, without the logical type: adjusted to UTC, as the converted types define it
+            } else if(options.TimeMapping != TimeMapping.Integer && se.ConvertedType is ConvertedType.TIME_MILLIS or ConvertedType.TIME_MICROS) {
+                // legacy TIME, without the logical type, when asked for: adjusted to UTC, as the converted types define
+                // it. By default it stays upstream's plain DataField, so rewriting the file adds no logical type.
                 df = new TimeDataField(se.Name,
                     se.ConvertedType == ConvertedType.TIME_MILLIS ? TimeUnitPrecision.Millis : TimeUnitPrecision.Micros, systemType);
             } else {

@@ -35,10 +35,12 @@ default; a mapping that could lose precision or change what existing code reads 
 
 - **Conformance against parquet-cpp, both directions:** `lake(0060)` adds the types to the conformance harness
   (2,000 cases each way pass) and so to the native AOT suite.
-- **Tests** (`Types/NativeTypesTest`, 13): `Half` round-trips bit for bit (NaN, -0, ∞), its statistics are halves
+- **Tests** (`Types/NativeTypesTest`, 15): `Half` round-trips bit for bit (NaN, -0, ∞), its statistics are halves
   with the NaN counted and zero bounds signed; `TimeOnly` and `TimeSpan` round-trip in each unit, read as the unit's
   integer without the mapping; a `TimeSpan` outside a day is refused; `TimeDataField` refuses other types and
-  `DataField<TimeOnly>` is still `long`; a legacy `TIME_MILLIS` column reads as `TimeOnly`; and pyarrow's time32[ms],
+  `DataField<TimeOnly>` is still `long`; a legacy `TIME_MILLIS` column reads as `TimeOnly` when asked, and by default
+  a legacy `TIME_MILLIS`/`TIME_MICROS` column is upstream's plain `int`/`long` `DataField` (a `TimeDataField` would add
+  the TIME logical type on rewrite); and pyarrow's time32[ms],
   time64[us], time64[ns] and float16 (`data/time_and_half.parquet`) read natively, nanoseconds rounded down to ticks.
   `Reader/Float16Test` now reads `float16.parquet` as `Half`, and as its bytes through the physical type.
 - **Suite:** 960 passed, 3 skipped, on net8.0 and net10.0.
@@ -51,4 +53,5 @@ Upstream chose integers for TIME; `Half` for FLOAT16 is what its schema code int
 ## Compatibility
 
 FLOAT16 columns read as `Half` rather than two-byte arrays (`lake(0052)`, unreleased). Nothing else changes unless
-asked for: TIME still reads as integers and `DataField<TimeOnly>` is still `long`.
+asked for: TIME still reads as integers, legacy converted-type-only TIME columns are still plain `DataField`s (so a
+rewrite adds no logical type), and `DataField<TimeOnly>` is still `long`.
