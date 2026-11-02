@@ -2,7 +2,7 @@
 title: "Typed statistics API"
 kind: code
 status: fork-only
-depends_on: [0007, 0008, 0010, 0018]
+depends_on: [0007, 0008, 0010]
 upstream_unit: "16"
 ---
 
@@ -25,6 +25,9 @@ A feature: unit 16 of the review guide that this stack replaced. The
 
 - **Without the change:** `TypedStatisticsTest` does not compile.
 - **With it:** 725 passed (the whole suite, when the unit was verified on upstream `658e1ca` with 7 + 8 + 9 applied first).
+- **Dependencies:** on upstream `658e1ca` with only 7, 8 and 10 applied, it applies and `TypedStatisticsTest` passes
+  (`Statistics_written_by_parquet_cpp` reads upstream's `types/alltypes.plain.v2.parquet`). Without 8 it does not
+  apply; without 7 the UUID minimum is null; without 10 an unsigned minimum is not a `ulong`.
 
 ## Upstream
 

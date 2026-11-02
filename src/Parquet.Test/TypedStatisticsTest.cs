@@ -135,15 +135,22 @@ public class TypedStatisticsTest : TestBase {
 
     [Fact]
     public async Task Statistics_written_by_parquet_cpp() {
-        using Stream s = OpenTestFile("legacy/three_level.parquet");
+        // parquet-cpp-arrow 10.0.1, column_orders written
+        using Stream s = OpenTestFile("types/alltypes.plain.v2.parquet");
         await using ParquetReader reader = await ParquetReader.CreateAsync(s);
         Assert.NotNull(reader.Metadata!.ColumnOrders);
         using ParquetRowGroupReader rg = reader.OpenRowGroupReader(0);
-        DataColumnStatistics st = rg.GetStatistics(reader.Schema.GetDataFields()[0])!;
+        DataField[] fields = reader.Schema.GetDataFields();
+        DataColumnStatistics st = rg.GetStatistics(Array.Find(fields, f => f.Name == "id")!)!;
         Assert.Equal(ColumnSortOrder.Signed, st.SortOrder);
         Assert.False(st.IsLegacyMinMax);
-        Assert.Equal((1, 3), ((int)st.MinValue!, (int)st.MaxValue!));
-        Assert.Equal(2, st.NullCount);    // the empty list and the null list
+        Assert.Equal((0, 7), ((int)st.MinValue!, (int)st.MaxValue!));
+        Assert.Equal(0, st.NullCount);
+        DataColumnStatistics text = rg.GetStatistics(Array.Find(fields, f => f.Name == "date_string_col")!)!;
+        Assert.Equal(ColumnSortOrder.Unsigned, text.SortOrder);
+        Assert.False(text.IsLegacyMinMax);
+        Assert.Equal("01/01/09"u8.ToArray(), text.MinBytes);
+        Assert.Equal("04/01/09"u8.ToArray(), text.MaxBytes);
     }
 
     [Theory]
