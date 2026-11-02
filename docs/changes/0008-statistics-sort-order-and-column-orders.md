@@ -22,7 +22,8 @@ A bug fix: unit 8 and 2 of the review guide that this stack replaced. The
   booleans got no bounds at all.
 - **Change:** unsigned comparison where the annotation says unsigned; a code-point comparison for strings;
   NaN skipped and zeros signed for floats; byte-wise bounds for byte arrays that sort unsigned (none for byte-array
-  decimals and INTERVAL, none above 4 KB as parquet-cpp); `false`/`true` for booleans.
+  decimals and INTERVAL, none above 4 KB as parquet-cpp); `false`/`true` for booleans. GEOMETRY and GEOGRAPHY
+  columns have no order (their WKB bytes' order is undefined; parquet-cpp: UNKNOWN), so they get no bounds either.
 - **Also (`a28da59`), required once `column_orders` says TYPE_ORDER (unit 2):** `nan_count` on every floating point
   column, even when zero (parquet.thrift: "The nan_count field must be set for floating point types"); the
   deprecated `min`/`max`, which their readers compare signed, written only for columns whose order is signed, as
@@ -45,7 +46,7 @@ A bug fix: unit 8 and 2 of the review guide that this stack replaced. The
 
 ## Evaluation
 
-- **Without the change:** 8 of 8 in `StatisticsSortOrderTest` fail.
+- **Without the change:** 9 of 9 in `StatisticsSortOrderTest` fail.
 - **With it:** 704 passed (the whole suite, when the unit was verified on upstream `658e1ca`).
 - **Performance**, write, byte-array column (now gets bounds): upstream 58 ms, with the change 68 ms.
 - **Performance**, write, string / double (NaN counted) / long column: upstream 84 / 5 / 4 ms, with the change 84 / 5 / 4 ms.

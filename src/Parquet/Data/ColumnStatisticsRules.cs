@@ -14,6 +14,9 @@ static class ColumnStatisticsRules {
             return ColumnSortOrder.Unsigned;
         if(se.ConvertedType == ConvertedType.INTERVAL)
             return ColumnSortOrder.Unknown;
+        // WKB bytes: the format leaves their order undefined (parquet-cpp: UNKNOWN), bounds are in the bounding box
+        if(se.LogicalType?.GEOMETRY != null || se.LogicalType?.GEOGRAPHY != null)
+            return ColumnSortOrder.Unknown;
         if(se.LogicalType?.FLOAT16 != null)
             return ColumnSortOrder.Signed;
         return se.Type switch {

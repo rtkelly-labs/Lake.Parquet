@@ -108,4 +108,14 @@ public class StatisticsSortOrderTest {
         Assert.Null(strings.Min);
         Assert.Null(strings.Max);
     }
+
+    [Fact]
+    public void Geometry_and_geography_have_no_order() {
+        // byte-wise order of WKB is meaningless: readers must not prune on such bounds
+        Assert.Equal(Data.ColumnSortOrder.Unknown, Data.ColumnStatisticsRules.SortOrder(new SchemaElement {
+            Type = Meta.Type.BYTE_ARRAY, LogicalType = new LogicalType { GEOMETRY = new GeometryType() } }));
+        Assert.Equal(Data.ColumnSortOrder.Unknown, Data.ColumnStatisticsRules.SortOrder(new SchemaElement {
+            Type = Meta.Type.BYTE_ARRAY, LogicalType = new LogicalType { GEOGRAPHY = new GeographyType() } }));
+        Assert.Equal(Data.ColumnSortOrder.Unsigned, Data.ColumnStatisticsRules.SortOrder(new SchemaElement { Type = Meta.Type.BYTE_ARRAY }));
+    }
 }
