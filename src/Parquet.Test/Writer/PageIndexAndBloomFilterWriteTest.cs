@@ -120,6 +120,72 @@ public class PageIndexAndBloomFilterWriteTest {
         }
     }
 
+    // two values to a page
+    static async Task<BoundaryOrder> BoundaryOrderOf(DataField field, Func<ParquetRowGroupWriter, Task> write) {
+        using var ms = new MemoryStream();
+        await using(ParquetWriter writer = await ParquetWriter.CreateAsync(new ParquetSchema(field), ms,
+            new ParquetOptions { WritePageIndex = true, WriteStatistics = false, MaxDataPageValues = 2 })) {
+            using ParquetRowGroupWriter rg = writer.CreateRowGroup();
+            await write(rg);
+        }
+        ms.Position = 0;
+        await using ParquetReader reader = await ParquetReader.CreateAsync(ms);
+        using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+        return (await rowGroup.ReadColumnIndexAsync(reader.Schema.GetDataFields()[0]))!.BoundaryOrder;
+    }
+
+    static Task<BoundaryOrder> BoundaryOrderOf<T>(params T?[] values) where T : struct {
+        var field = new DataField<T?>("v");
+        return BoundaryOrderOf(field, rg => rg.WriteAsync<T>(field, values));
+    }
+
+    [Fact]
+    public async Task Boundary_order_follows_the_pages_bounds() {
+        Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf<int>(1, 2, 2, 3, 5, 9));
+        Assert.Equal(BoundaryOrder.DESCENDING, await BoundaryOrderOf<int>(9, 8, 7, 6, 2, 1));
+        Assert.Equal(BoundaryOrder.UNORDERED, await BoundaryOrderOf<int>(1, 2, 9, 9, 3, 4));
+        // minimums ascend, maximums do not
+        Assert.Equal(BoundaryOrder.UNORDERED, await BoundaryOrderOf<int>(1, 9, 2, 3, 4, 5));
+        // pages of nulls are skipped
+        Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf<long>(5, 6, null, null, 7, null));
+        Assert.Equal(BoundaryOrder.DESCENDING, await BoundaryOrderOf<long>(null, null, 7, 6, null, 1));
+        // one page (or one page with values) is ascending, as parquet-cpp has it
+        Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf<long>(3, 1));
+        Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf<long>(null, null));
+    }
+
+    [Fact]
+    public async Task Boundary_order_compares_in_the_columns_sort_order() {
+        // unsigned integers: 2^31 and 2^63 and up sort after the small values, though their bits are negative signed
+        Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf<uint>(1, 2, 0x8000_0000u, 0xFFFF_FFFFu));
+        Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf<ulong>(1, 2, 0x8000_0000_0000_0000ul, ulong.MaxValue));
+        Assert.Equal(BoundaryOrder.DESCENDING, await BoundaryOrderOf<float>(3.5f, 2f, -1f, -7f));
+        Assert.Equal(BoundaryOrder.DESCENDING, await BoundaryOrderOf<double>(3.5, 2, -1, -7));
+        Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf<bool>(false, false, false, true, true, true));
+        // strings byte-wise: "Z" < "a" < "é"
+        var s = new DataField<string>("v");
+        Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf(s, rg => rg.WriteAsync(s, new[] { "A", "Z", "a", "b", "é", "ü" })));
+        Assert.Equal(BoundaryOrder.UNORDERED, await BoundaryOrderOf(s, rg => rg.WriteAsync(s, new[] { "a", "b", "A", "B", "c", "d" })));
+        // decimals as byte arrays: big-endian two's complement, so negative values sort first
+        var d = new DecimalDataField("v", 10, 2, forceByteArrayEncoding: true, isNullable: false);
+        Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf(d, rg => rg.WriteAsync<decimal>(d, new[] { -300m, -2.5m, 0m, 1.25m, 400m, 500m })));
+        Assert.Equal(BoundaryOrder.DESCENDING, await BoundaryOrderOf(d, rg => rg.WriteAsync<decimal>(d, new[] { 500m, 400m, 1.25m, 0m, -2.5m, -300m })));
+    }
+
+    [Fact]
+    public async Task Column_index_keeps_its_bounds_without_statistics() {
+        var options = Options();
+        options.WriteStatistics = false;
+        byte[] file = await WriteAsync(options, 1);
+        await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file));
+        using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+        DataField id = reader.Schema.GetDataFields()[0];
+        Assert.Null(rowGroup.GetMetadata(id)!.MetaData!.Statistics);
+        ColumnIndex ids = (await rowGroup.ReadColumnIndexAsync(id))!;
+        Assert.Equal((0, 99), (BitConverter.ToInt32(ids.MinValues[0]), BitConverter.ToInt32(ids.MaxValues[0])));
+        Assert.Equal(BoundaryOrder.ASCENDING, ids.BoundaryOrder);
+    }
+
     [Fact]
     public async Task Bloom_filters_hold_every_value_and_few_others() {
         byte[] file = await WriteAsync(Options());

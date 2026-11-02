@@ -88,7 +88,7 @@ class DataColumnWriter {
     private ColumnIndex? ToColumnIndex(List<(Statistics? Statistics, long NullCount)> pages) {
         if(Data.ColumnStatisticsRules.SortOrder(_schemaElement) == Data.ColumnSortOrder.Unknown)
             return null;
-        var index = new ColumnIndex { BoundaryOrder = BoundaryOrder.UNORDERED, NullCounts = new List<long>() };
+        var index = new ColumnIndex { NullCounts = new List<long>() };
         foreach((Statistics? stats, long nullCount) in pages) {
             bool nullPage = stats == null;
             if(!nullPage && (stats!.MinValue == null || stats.MaxValue == null))
@@ -98,7 +98,50 @@ class DataColumnWriter {
             index.MaxValues.Add(nullPage ? [] : stats!.MaxValue!);
             index.NullCounts.Add(nullCount);
         }
+        index.BoundaryOrder = ToBoundaryOrder(index);
         return index;
+    }
+
+    /// <summary>
+    /// ASCENDING when the pages' minimums and maximums each never decrease in the column's sort order, else DESCENDING
+    /// when they never increase, else UNORDERED (as parquet-cpp, ascending first); pages of nulls are skipped.
+    /// </summary>
+    private BoundaryOrder ToBoundaryOrder(ColumnIndex index) {
+        bool ascending = true, descending = true;
+        int previous = -1;
+        for(int i = 0; i < index.NullPages.Count; i++) {
+            if(index.NullPages[i])
+                continue;
+            if(previous >= 0) {
+                int min = CompareBound(index.MinValues[previous], index.MinValues[i]);
+                int max = CompareBound(index.MaxValues[previous], index.MaxValues[i]);
+                ascending &= min <= 0 && max <= 0;
+                descending &= min >= 0 && max >= 0;
+            }
+            previous = i;
+        }
+        return ascending ? BoundaryOrder.ASCENDING : descending ? BoundaryOrder.DESCENDING : BoundaryOrder.UNORDERED;
+    }
+
+    /// <summary>Compares two PLAIN-encoded bounds in the column's sort order, as its statistics were computed.</summary>
+    private int CompareBound(byte[] x, byte[] y) {
+        bool unsigned = Data.ColumnStatisticsRules.SortOrder(_schemaElement) == Data.ColumnSortOrder.Unsigned;
+        return _schemaElement.Type switch {
+            Meta.Type.BOOLEAN => x[0].CompareTo(y[0]),
+            Meta.Type.INT32 => unsigned
+                ? System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(x).CompareTo(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(y))
+                : System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(x).CompareTo(System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(y)),
+            Meta.Type.INT64 => unsigned
+                ? System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(x).CompareTo(System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(y))
+                : System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(x).CompareTo(System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(y)),
+            Meta.Type.FLOAT => System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(x).CompareTo(System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(y)),
+            Meta.Type.DOUBLE => System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(x).CompareTo(System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(y)),
+            // byte arrays: byte-wise, unless they hold a FLOAT16 or a decimal (big-endian two's complement)
+            _ when unsigned => x.AsSpan().SequenceCompareTo(y),
+            _ when _schemaElement.LogicalType?.FLOAT16 != null =>
+                System.Buffers.Binary.BinaryPrimitives.ReadHalfLittleEndian(x).CompareTo(System.Buffers.Binary.BinaryPrimitives.ReadHalfLittleEndian(y)),
+            _ => new System.Numerics.BigInteger(x, isBigEndian: true).CompareTo(new System.Numerics.BigInteger(y, isBigEndian: true)),
+        };
     }
 
     /// <summary>

@@ -133,7 +133,9 @@ public class ParquetOptions {
     /// When true, the writer writes a page index for every column chunk (parquet-format PageIndex.md): an offset index
     /// (where each data page starts, its size and its first row) and, for columns with a defined sort order, a column
     /// index (each page's minimum, maximum and null count), between the last row group and the footer. Readers such as
-    /// DuckDB, Spark and Trino use it to skip pages. Off by default: it changes the files written.
+    /// DuckDB, Spark and Trino use it to skip pages. Off by default: it changes the files written. The column index
+    /// holds each page's minimum and maximum even when <see cref="WriteStatistics"/> is false, as it is no use
+    /// without them.
     /// </summary>
     public bool WritePageIndex { get; set; } = false;
 
