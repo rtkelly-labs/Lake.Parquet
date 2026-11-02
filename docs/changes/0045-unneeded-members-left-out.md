@@ -18,7 +18,8 @@ compiled, shipped and on the trimming/AOT analyzers' list.
   `eng/lake/strip-members.json`: `ParquetRowGroupReader.ReadRawColumnDataBaseAsync` (the untyped raw read, through
   `MakeGenericMethod`), the writer's two `RawColumnData` overloads (`FileMerger`'s), `MapField.CreateSimpleDictionary`
   and five CLR type helpers. Each entry names the member by file, type, name and parameter types, with a hash of its
-  syntax (whitespace and comments normalised): if upstream edits, renames or removes one, the build fails and names
+  syntax (whitespace and line endings normalised; comments inside the member count, the documentation comment
+  before it does not): if upstream edits, renames or removes one, the build fails and names
   it, so nothing new is removed unseen. `--hashes` prints the current hashes after a review.
 - `VerifyLakeAssembly.cs` fails if any of those members or `FileMerger` is in the package.
 
