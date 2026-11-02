@@ -41,6 +41,8 @@ default; a mapping that could lose precision or change what existing code reads 
   `DataField<TimeOnly>` is still `long`; a legacy `TIME_MILLIS` column reads as `TimeOnly`; and pyarrow's time32[ms],
   time64[us], time64[ns] and float16 (`data/time_and_half.parquet`) read natively, nanoseconds rounded down to ticks.
   `Reader/Float16Test` now reads `float16.parquet` as `Half`, and as its bytes through the physical type.
+  `Writer/PageIndexAndBloomFilterWriteTest` checks that a `Half` column's page bounds are ordered as half floats for
+  the column index's boundary order (`lake(0058)`): -2 < -1 < 0.5 < 4 is ascending.
 - **Suite:** 960 passed, 3 skipped, on net8.0 and net10.0.
 
 ## Upstream

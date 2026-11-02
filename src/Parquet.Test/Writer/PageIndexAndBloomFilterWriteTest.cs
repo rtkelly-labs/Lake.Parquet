@@ -162,6 +162,8 @@ public class PageIndexAndBloomFilterWriteTest {
         Assert.Equal(BoundaryOrder.DESCENDING, await BoundaryOrderOf<float>(3.5f, 2f, -1f, -7f));
         Assert.Equal(BoundaryOrder.DESCENDING, await BoundaryOrderOf<double>(3.5, 2, -1, -7));
         Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf<bool>(false, false, false, true, true, true));
+        // FLOAT16 as half floats, not as its little-endian bytes
+        Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf<Half>((Half)(-2), (Half)(-1), (Half)0.5, (Half)4));
         // strings byte-wise: "Z" < "a" < "é"
         var s = new DataField<string>("v");
         Assert.Equal(BoundaryOrder.ASCENDING, await BoundaryOrderOf(s, rg => rg.WriteAsync(s, new[] { "A", "Z", "a", "b", "é", "ü" })));
