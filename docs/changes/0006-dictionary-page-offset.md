@@ -17,7 +17,7 @@ A bug fix: unit 6 of the review guide that this stack replaced. The
 - **Commits:** part of `344675a` (`DataColumnWriter.cs`, the two `chunk.MetaData!.…PageOffset = _stream.Position` lines).
 - **Problem:** the writer never sets `dictionary_page_offset` and points `data_page_offset` at the dictionary page.
 - **Change:** each set to the position of its page.
-- **Review:** no dedicated test exists for this alone: add one asserting both offsets. Readers tolerate the old
+- **Review:** `PageOffsetTest` asserts both offsets, and that each points at a page header of its type. Readers tolerate the old
   layout, so the motivation upstream is spec conformance (and encryption, unit 20, which needs it).
 
 ## Evaluation
