@@ -219,17 +219,14 @@ class DefaultCompressor : ICompressor {
         return owner.Slice(0, written);
     }
 
-    [ThreadStatic]
-    private static ZstdSharp.Decompressor? _zstdDecompressor;
-
     private async ValueTask<IMemoryOwner<byte>> ZstdDecompress(Stream source, int destinationLength) {
         using MemoryOwner<byte> compressed = MemoryOwner<byte>.Allocate((int)(source.Length - source.Position));
         await source.ReadExactlyAsync(compressed.Memory);
-        // taken after the await: the continuation may run on another thread, whose decompressor this one must not share
-        ZstdSharp.Decompressor decompressor = _zstdDecompressor ??= new ZstdSharp.Decompressor();
+        using var decompressor = new ZstdSharp.Decompressor();
         // Do not trust destinationLength — some Parquet files report an incorrect UncompressedPageSize in their
-        // metadata. The content size in the Zstd frame header is accurate: decompress straight into a buffer of
-        // that size, falling back to letting ZstdSharp size the output when the header has none.
+        // metadata. GetDecompressedSize is the frame header's content size when it has one, else an upper bound
+        // (128 KiB per block, for frames written without it): decompress straight into a buffer of that size. ZstdSharp
+        // sizes the output itself only for an empty frame (0) or one too large for a buffer.
         ulong size = ZstdSharp.Decompressor.GetDecompressedSize(compressed.Span);
         if(size > 0 && size <= int.MaxValue) {
             MemoryOwner<byte> owner = MemoryOwner<byte>.Allocate((int)size);

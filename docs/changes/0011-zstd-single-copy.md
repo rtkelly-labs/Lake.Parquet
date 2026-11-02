@@ -23,13 +23,21 @@ A performance change: unit 10 of the review guide that this stack replaced. The
 - **Measured on its own** (patch on upstream, 1M rows of string + binary + int64 in 4 row groups, best of 7):
   allocation per Zstd read 208 → 137 MB; time unchanged (252 → 250 ms). The read time gain seen in the fork comes
   from unit 10b. Snappy files are unaffected.
-- **Review:** `ConcurrentZstdTest` is a smoke test only, it did not reproduce the race on the unfixed code. Judge
-  whether a `[ThreadStatic]` cache is acceptable upstream at all (simplest alternative: a new `Decompressor` per page,
-  keeping the single-copy part). The frame-header size fallback covers frames without a content size.
+- **One decompressor per page:** the first version cached a `[ThreadStatic]` `Decompressor`, which was never
+  disposed and raced when taken before an `await`. It bought no time (the gain is allocation, from the single
+  copy), so each page now creates and disposes its own, as upstream does. Measured (BenchmarkDotNet, 1M rows of
+  string + int64, Zstd, 40 iterations): 4 row groups 62.5 ms / 80.19 MB cached vs 64.0 ms / 80.19 MB per page;
+  1,000 row groups (2,000 pages) 98.4 ms / 87.68 MB vs 96.2 ms / 87.79 MB: within noise.
+- **Output size:** `Decompressor.GetDecompressedSize` (ZstdSharp 0.8.8) returns the frame header's
+  content size when the frame has one, otherwise an upper bound (128 KiB per block), never "unknown": checked, a
+  1,000-byte frame of two blocks written without a content size reports 262,144. It throws on input that is not a
+  frame. The page decompresses straight into a buffer of that size and is sliced to
+  what was written. ZstdSharp sizes the output itself only for an empty frame (0) or one too large for a buffer.
+- **Review:** `ConcurrentZstdTest` is a smoke test only; it did not reproduce the race of the cached version.
 
 ## Evaluation
 
-- **Without the change:** none: perf (`ConcurrentZstdTest` guards the thread-static cache; 5 runs of 5).
+- **Without the change:** none: perf (`ConcurrentZstdTest` reads Zstd files concurrently across thread switches; 5 runs of 5).
 - **With it:** 697 passed (the whole suite, when the unit was verified on upstream `658e1ca`).
 - **Performance**, read, string + binary + int64, Zstd (4 row groups): upstream 252 ms, 208 MB allocated, with the change 250 ms, 137 MB.
 
