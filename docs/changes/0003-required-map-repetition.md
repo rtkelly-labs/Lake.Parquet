@@ -18,7 +18,8 @@ A bug fix: unit 3 of the review guide that this stack replaced. The
 - **Problem:** `new MapField(..., isNullable: false)` is encoded `OPTIONAL` while its levels are computed as required:
   the levels written disagree with the file's own schema.
 - **Change:** repetition from `mapField.IsNullable`, as lists and structs already do.
-- **Review:** the test uses `RawDataField` (unit 18); rewrite it with ordinary `DataField`s for an upstream PR.
+- **Review:** `RequiredMapTest` uses ordinary `DataField`s and upstream's `WriteAllPartsAsync`/`ReadRawAsync`, so it
+  stands on upstream alone (the archived commit's test was in `RawDataFieldTest`, unit 18).
 
 ## Evaluation
 
