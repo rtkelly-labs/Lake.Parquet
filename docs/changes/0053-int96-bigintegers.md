@@ -20,12 +20,15 @@ evidence: failing-test
 - **Change:** `Encode(ReadOnlySpan<BigInteger>)` writes each value as INT96's 12 bytes of little-endian two's
   complement (`BigInteger.TryWriteBytes`, sign-extended; a value that does not fit throws `ParquetException`), and a
   `Decode(Span<byte>, Span<BigInteger>)` overload, which overload resolution picks over the generic one, reads them
-  back with `new BigInteger(12 bytes)`.
+  back with `new BigInteger(12 bytes)`. The statistics' min and max (`TryEncode(object)`) are written the same way:
+  upstream's `BigInteger.ToByteArray()` is as short as the value, not INT96's 12 bytes. Min and max are still written,
+  though INT96 has no defined sort order and readers ignore them, as for upstream's INT96 dates and INTERVAL.
 
 ## Evaluation
 
 - **Test:** `Types/Int96BigIntegerTest` round-trips 0, 1, -1, 2^90 and -2^95 through an INT96 column: without the change
-  the write throws; with it the values read back and the column is INT96.
+  the write throws; with it the values read back and the column is INT96. `Statistics_bounds_are_12_bytes` writes
+  300, -2 and 7: with `ToByteArray()` the minimum is 1 byte long; with it both bounds are 12 bytes and decode to -2 and 300.
 - **Suite:** 898 passed, 3 skipped, on net8.0 and net10.0.
 
 ## Upstream

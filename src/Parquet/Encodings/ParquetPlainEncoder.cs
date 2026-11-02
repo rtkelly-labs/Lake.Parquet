@@ -303,7 +303,9 @@ static class ParquetPlainEncoder {
             result = BitConverter.GetBytes((ulong)value);
             return true;
         } else if(t == typeof(BigInteger)) {
-            result = ((BigInteger)value).ToByteArray();
+            // INT96's 12 bytes, as the values are written (ToByteArray is as short as the value)
+            result = new byte[12];
+            Encode([(BigInteger)value], new MemoryStream(result));
             return true;
         } else if(t == typeof(decimal))
             return TryEncode((decimal)value, tse, out result);
