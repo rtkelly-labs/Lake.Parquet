@@ -92,6 +92,20 @@ public class PageIndexAndBloomFilterTest : TestBase {
     }
 
     [Theory]
+    [InlineData("data_index_bloom_encoding_stats.parquet")]         // bloom filter without bloom_filter_length
+    [InlineData("data_index_bloom_encoding_with_length.parquet")]   // and with it
+    public async Task Reading_indexes_and_bloom_filters_observes_cancellation(string file) {
+        await using ParquetReader reader = await ParquetReader.CreateAsync(OpenTestFile("indexes/" + file));
+        using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+        DataField field = reader.Schema.GetDataFields()[0];
+        var cancelled = new System.Threading.CancellationToken(true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => rowGroup.ReadColumnIndexAsync(field, cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => rowGroup.ReadOffsetIndexAsync(field, cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => rowGroup.ReadBloomFilterAsync(field, cancelled));
+        Assert.NotNull(await rowGroup.ReadBloomFilterAsync(field));
+    }
+
+    [Theory]
     [MemberData(nameof(Files))]
     public async Task Page_indexes_describe_their_pages(string file) {
         byte[] bytes;

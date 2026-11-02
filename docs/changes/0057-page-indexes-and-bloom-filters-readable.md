@@ -30,6 +30,9 @@ evidence: failing-test
     (`ColumnDecryptor.Module`).
   - xxHash64 is implemented in `Utils/XxHash64.cs` (about 50 lines) rather than taking System.IO.Hashing as a
     dependency.
+  - Each method passes its `CancellationToken` to its stream reads; for that, upstream's internal
+    `StreamExtensions.ReadBytesExactlyAsync` gains an optional `CancellationToken` (default: none, as before). An
+    encrypted column's bloom filter is read synchronously (`ColumnDecryptor.Module`) and does not observe it.
 
 ## Evaluation
 
@@ -45,7 +48,9 @@ evidence: failing-test
   - every page index: page locations start at row 0 and increase, a data page header starts at each offset and the
     page is the size the index says; null pages and null counts match the values in each page's rows; each page's
     bounds contain its values (exact or widened; truncated for binary; zero as -0.0/+0.0; FLOAT16 numerically);
-  - the encrypted file's bloom filters and page indexes decrypt and check the same way.
+  - the encrypted file's bloom filters and page indexes decrypt and check the same way;
+  - an already-cancelled token makes all three methods throw `OperationCanceledException` (bloom filters with and
+    without `bloom_filter_length`); without the token passed through, they read and return.
   Without the change the tests do not compile (the methods do not exist).
 - **Suite:** 939 passed, 3 skipped, on net8.0 and net10.0.
 
