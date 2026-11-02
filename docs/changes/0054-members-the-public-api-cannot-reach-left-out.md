@@ -20,9 +20,9 @@ syntax hashes:
   `IsCollection`, `Order`), on `ParquetClrSchemaExtensions` (CLR type inspection), on the time attributes, and in
   `OtherExtensions`, `StreamExtensions`, `TaskExtensions`, `ThriftExtensions` and `EncodingExtensions`;
 - encoder overloads nothing dispatches to: `BitPackedEncoder.Encode8ValuesLE(Span<long>…)` and
-  `Decode8ValuesLE(…Span<long>…)`, `DeltaBinaryPackedEncoder.CalculateBitWidth` for `short`, `ushort` and `uint`
-  (`lake(0027)` routes them through `int`) and `CanEncodeULongArray`, `ParquetPlainEncoder.Encode(ReadOnlySpan<byte[]>…)`
-  and `Decode(…Span<string>…)`;
+  `Decode8ValuesLE(…Span<long>…)`, `DeltaBinaryPackedEncoder.CanEncodeULongArray`,
+  `ParquetPlainEncoder.Encode(ReadOnlySpan<byte[]>…)` and `Decode(…Span<string>…)` (`DeltaBinaryPackedEncoder.CalculateBitWidth`
+  for `short`, `ushort` and `uint` was left out here too until `lake(0027)` deleted it at its source);
 - `DataColumnReader.GetColumnStatistics`, `MeteredWriteStream.TotalBytesWritten`,
   `RawColumnData`'s level-memory and `ValuesMemory` accessors.
 
