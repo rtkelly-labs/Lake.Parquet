@@ -29,6 +29,9 @@ public class ColumnDescriptorTest {
         await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file));
         ColumnDescriptor[] columns = reader.Columns.ToArray();
         Assert.Equal(4, columns.Length);
+        // built once per reader, and not a list a caller can change
+        Assert.Same(reader.Columns, reader.Columns);
+        Assert.False(reader.Columns is System.Collections.Generic.List<ColumnDescriptor>);
 
         Assert.Equal((0, Meta.Type.INT32, 1), (columns[0].Ordinal, columns[0].PhysicalType, columns[0].FieldId));
         Assert.Null(columns[0].TypeLength);

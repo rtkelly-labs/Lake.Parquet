@@ -123,7 +123,9 @@ public class ParquetReader : ParquetActor, IAsyncDisposable {
     /// <summary>
     /// The leaf columns as stored (physical type, annotations, field IDs, levels), in file order.
     /// </summary>
-    public IReadOnlyList<ColumnDescriptor> Columns => ColumnDescriptor.Of(_meta!.Schema);
+    public IReadOnlyList<ColumnDescriptor> Columns => _columns ??= ColumnDescriptor.Of(_meta!.Schema).AsReadOnly();
+
+    private IReadOnlyList<ColumnDescriptor>? _columns;
 
     /// <summary>Length of the footer in bytes, as stored before the trailing magic.</summary>
     public int FooterLength { get; private set; }

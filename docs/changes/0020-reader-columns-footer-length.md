@@ -14,7 +14,8 @@ A feature: unit 17 of the review guide that this stack replaced. The
 
 ## What and why
 
-- **Commits:** `da1574b`. A `ColumnDescriptor` per leaf, straight from the thrift schema.
+- **Commits:** `da1574b`. A `ColumnDescriptor` per leaf, straight from the thrift schema, built on first access and
+  kept for the reader's life, as a read-only list (`ColumnDescriptorTest`: the same instance each time).
 - **Review:** the name `ColumnDescriptor` matches ParquetSharp's; check it does not clash with anything upstream.
 
 ## Evaluation
