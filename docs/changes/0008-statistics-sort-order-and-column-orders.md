@@ -16,17 +16,19 @@ A bug fix: unit 8 and 2 of the review guide that this stack replaced. The
 
 - **Commits:** parts of `f12c75b` (`StatsCompute.cs`, the `ParquetPlainEncoder.Encode` branches for `int`, `long`,
   `ReadOnlyMemory<byte>`) and `229f9d7` (booleans).
-- **Problem:** min/max not in the order the format defines: INT32/INT64 annotated unsigned but written as their bits
-  compared signed; strings compared by UTF-16 code unit (U+E000–U+FFFF sort after supplementary characters, unlike
+- **Problem:** min/max not in the order the format defines: strings compared by UTF-16 code unit (U+E000–U+FFFF sort after supplementary characters, unlike
   UTF-8 byte order); float bounds could be NaN, and zero bounds were not -0.0/+0.0; byte arrays (binary, fixed) and
   booleans got no bounds at all.
-- **Change:** unsigned comparison where the annotation says unsigned; a code-point comparison for strings;
+- **Change:** a code-point comparison for strings;
   NaN skipped and zeros signed for floats; byte-wise bounds for byte arrays that sort unsigned (none for byte-array
   decimals and INTERVAL, none above 4 KB as parquet-cpp); `false`/`true` for booleans.
 - **Also (`a28da59`), required once `column_orders` says TYPE_ORDER (unit 2):** `nan_count` on every floating point
   column, even when zero (parquet.thrift: "The nan_count field must be set for floating point types"); the
   deprecated `min`/`max`, which their readers compare signed, written only for columns whose order is signed, as
-  parquet-cpp does (strings, byte arrays and unsigned integers get `min_value`/`max_value` only).
+  parquet-cpp does (strings, byte arrays and unsigned integers get `min_value`/`max_value` only). This change only
+  classifies the order (`ColumnStatisticsRules.SortOrder`) and adds no integer comparison: unsigned columns are held
+  as `uint`/`ulong` (or `byte`/`ushort`) and already compare unsigned; INT32/INT64 annotated unsigned but held as
+  their signed physical type exist only from `lake(0017)`, which compares them unsigned (`StatsCompute.ComputeUnsigned`).
 - **Review:** the 4 KB cut-off drops bounds rather than truncating them (parquet-cpp truncates with a rounded-up max);
   truncation would keep pruning for long values. `CompareCodePoints` is the classic UTF-16 fix-up; check it.
 
@@ -39,9 +41,9 @@ A bug fix: unit 8 and 2 of the review guide that this stack replaced. The
   is `False` for a string column.
 - **Change:** one `TYPE_ORDER` per leaf in `ThriftFooter`'s constructor for new files.
 - **Review:** this claims the statistics follow the type-defined order, which is only true once unit 8 is in (strings
-  were compared by UTF-16 code unit, unsigned ints signed). Propose it **with or after unit 8**, or readers will
+  were compared by UTF-16 code unit). Propose it **with or after unit 8**, or readers will
   start trusting bounds that are occasionally wrong. Appending to an existing file keeps that file's orders.
-  The test uses ParquetSharp (unit 21); without that dependency, assert on `FileMetaData.ColumnOrders` instead.
+  The test asserts on `FileMetaData.ColumnOrders` directly (no ParquetSharp).
 
 ## Evaluation
 
