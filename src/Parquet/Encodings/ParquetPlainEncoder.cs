@@ -894,22 +894,26 @@ static class ParquetPlainEncoder {
 
     /// <summary>
     /// A decimal is written only if its integer part fits the column's DECIMAL(precision, scale), precision - scale
-    /// digits: a wider value would make a file that breaks its own schema. Digits beyond the scale are truncated, as
-    /// upstream does.
+    /// digits: a wider value would make a file that breaks its own schema. Only the integer part is checked here,
+    /// against a bound computed once per column.
     /// </summary>
-    private static void CheckFits(decimal value, SchemaElement tse) {
-        int scale = tse.Scale ?? 0;
-        int precision = tse.Precision ?? 38;
-        int integerDigits = precision - scale;
-        if(integerDigits < 29 && Math.Abs(decimal.Truncate(value)) >= PowerOfTen(integerDigits))
-            throw TooLarge(value, tse);
-    }
+    private static void CheckFits(decimal value, SchemaElement tse) => CheckFits(value, FitBound(tse), tse);
 
-    private static decimal PowerOfTen(int n) {
+    /// <summary>10^(precision - scale), which a value's integer part must be under; null when any decimal fits.</summary>
+    private static decimal? FitBound(SchemaElement tse) {
+        int integerDigits = (tse.Precision ?? 38) - (tse.Scale ?? 0);
+        if(integerDigits >= 29)
+            return null;
         decimal p = 1m;
-        for(int i = 0; i < n; i++)
+        for(int i = 0; i < integerDigits; i++)
             p *= 10m;
         return p;
+    }
+
+    // |truncate(value)| >= bound is value >= bound or value <= -bound, as the bound is an integer
+    private static void CheckFits(decimal value, decimal? bound, SchemaElement tse) {
+        if(bound is decimal b && (value >= b || value <= -b))
+            throw TooLarge(value, tse);
     }
 
     private static ParquetException TooLarge(decimal value, SchemaElement tse) =>
@@ -919,9 +923,10 @@ static class ParquetPlainEncoder {
         switch(tse.Type) {
             case TType.INT32: {
                     int scale = tse.Scale ?? 0;
+                    decimal? bound = FitBound(tse);
                     using var w = new ValueWriter(destination);
                     foreach(decimal d in data) {
-                        CheckFits(d, tse);
+                        CheckFits(d, bound, tse);
                         long unscaled = ToUnscaled(d, scale, tse);
                         if(unscaled < int.MinValue || unscaled > int.MaxValue)
                             throw TooLarge(d, tse);
@@ -931,17 +936,19 @@ static class ParquetPlainEncoder {
                 break;
             case TType.INT64: {
                     int scale = tse.Scale ?? 0;
+                    decimal? bound = FitBound(tse);
                     using var w = new ValueWriter(destination);
                     foreach(decimal d in data) {
-                        CheckFits(d, tse);
+                        CheckFits(d, bound, tse);
                         w.Write(ToUnscaled(d, scale, tse));
                     }
                 }
                 break;
             case TType.FIXED_LEN_BYTE_ARRAY:
                 Span<byte> decBuf = stackalloc byte[16];
+                decimal? fitBound = FitBound(tse);
                 foreach(decimal d in data) {
-                    CheckFits(d, tse);
+                    CheckFits(d, fitBound, tse);
                     var bd = BigDecimal.FromDecimal(d, tse.Precision, tse.Scale);
                     int written = bd.WriteBytes(decBuf);
                     tse.TypeLength = written;

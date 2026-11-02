@@ -18,10 +18,9 @@ evidence: failing-test
 - **Change:** every `decimal` written to a DECIMAL column, on INT32, INT64 or FIXED_LEN_BYTE_ARRAY, and statistics
   values, must have at most precision − scale integer digits. Otherwise it throws `ParquetException`, as the
   physical-type overflow already did.
-- **Not changed:** digits beyond the scale are still truncated (`1.239m` in decimal(9,2) is 1.23). That is upstream's
-  behaviour, which upstream tests (`EndToEndTypeTest.Type_nullable_decimal_writes_and_reads`), and decision 9 keeps
-  upstream's default where changing it would change existing results. Making it strict is an open question in
-  `types/decimal.md`.
+- **Not changed here:** digits beyond the scale are left to the encoder, which truncates them as upstream does
+  (`1.239m` in decimal(9,2) is 1.23). `lake(0072)` later refuses such values unless
+  `ParquetOptions.RoundDecimalsToScale` asks for upstream's truncation.
 
 ## Evaluation
 
@@ -33,6 +32,19 @@ evidence: failing-test
 - **Upstream test changed:** `EndToEndTypeTest.Type_int64_decimal_writes_and_reads` wrote 1234567.88 (seven integer
   digits) into decimal(17,12), which holds five. Its value is now 12345.88. It still tests an INT64-backed decimal of
   the same column.
+- **Cost:** the bound, 10^(precision − scale), is computed once per column, and each value is compared with it
+  (`value >= bound || value <= -bound`, the same test as `|truncate(value)| >= bound` for an integer bound).
+  BenchmarkDotNet 0.15.8, .NET 10.0.13, x64, 1,000,000 nullable decimals (`Data.Decimals`, ±100,000.00, 10% null)
+  written through `WriteAsync<decimal>` as `WriteBenchmarks` writes its columns (an ad-hoc class, not kept; launch 1,
+  warmup 5, 30 iterations; mean ± sd; allocations unchanged):
+
+  | Column | upstream `658e1ca` | per-value bound (first version) | bound per column |
+  |---|---:|---:|---:|
+  | decimal(9,2), INT32 | 49.8 ± 1.8 ms | 48.4 ± 2.8 ms | 30.2 ± 1.7 ms |
+  | decimal(18,2), INT64 | 59.0 ± 2.8 ms | 80.5 ± 3.7 ms | 40.1 ± 1.6 ms |
+  | decimal(18,2), FIXED_LEN_BYTE_ARRAY | 128.0 ± 4.7 ms | 182.8 ± 13.8 ms | 130.4 ± 7.5 ms |
+
+  The fork's columns include the stack's other decimal changes (`lake(0037)`, `lake(0072)`).
 - **Suite:** 995 passed, 3 skipped, on net8.0 and net10.0.
 
 ## Upstream
