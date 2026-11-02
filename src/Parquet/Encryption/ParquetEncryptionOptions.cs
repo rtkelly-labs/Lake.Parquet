@@ -17,6 +17,8 @@ public sealed class ParquetEncryptionOptions {
     /// <summary>
     /// Keys for individual columns, by dotted path (<c>a.b.list.element</c>). When set, only these columns are
     /// encrypted and the others are written in plaintext; when null, every column is encrypted with the footer key.
+    /// Paths are joined with <c>.</c>, not the <c>/</c> of <see cref="Schema.FieldPath"/>; creating the writer throws a
+    /// <see cref="ParquetException"/> when a path is not a leaf column of the schema.
     /// </summary>
     public IDictionary<string, ParquetColumnKey>? ColumnKeys { get; set; }
 
@@ -47,7 +49,7 @@ public sealed class ParquetDecryptionOptions {
     /// <summary>The footer key; when null, <see cref="KeyRetriever"/> is asked with the footer's key metadata.</summary>
     public byte[]? FooterKey { get; set; }
 
-    /// <summary>Column keys by dotted path; when a column has none here, <see cref="KeyRetriever"/> is asked.</summary>
+    /// <summary>Column keys by dotted path (<c>a.b.list.element</c>); when a column has none here, <see cref="KeyRetriever"/> is asked.</summary>
     public IDictionary<string, byte[]>? ColumnKeys { get; set; }
 
     /// <summary>Finds a key from the key metadata stored in the file (null when the writer stored none). Returns null when it has no key.</summary>

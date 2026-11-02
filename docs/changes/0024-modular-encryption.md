@@ -17,6 +17,10 @@ A feature: unit 20 of the review guide that this stack replaced. The
 - **Commits:** `344675a` without the unit 6 lines (propose unit 6 first). Fixtures in `data/encryption/`.
 - **Change:** AES_GCM_V1 and AES_GCM_CTR_V1; encrypted (`PARE`) or signed plaintext footers; footer key for all
   columns or separate column keys; key metadata and a key retriever; AAD prefixes stored or supplied. BCL crypto only.
+  `ParquetEncryptionOptions.ColumnKeys` is keyed by dot-separated leaf path (`Tags.list.element`); creating the writer
+  throws a `ParquetException` naming every key that is not a leaf column of the schema (a typo, or a `/`-separated
+  `FieldPath` string), as parquet-cpp does, rather than writing the column meant to be encrypted in plaintext
+  (`FileEncryptor.CheckColumnKeys`, called once the writer's footer schema exists).
 - **Verified:** interop both ways with parquet-cpp in all five modes (fixtures written by ParquetSharp read here;
   files written here read by ParquetSharp in `ParquetCppInteropTest`); DuckDB 1.5.5 reads GCM files in full scans.
 - **Review — security-sensitive, the unit that most needs an expert read:**
@@ -32,7 +36,8 @@ A feature: unit 20 of the review guide that this stack replaced. The
 
 ## Evaluation
 
-- **Without the change:** `EncryptionTest` does not compile.
+- **Without the change:** `EncryptionTest` does not compile. Without the column-key check,
+  `EncryptionTest.Column_keys_must_name_leaf_columns` fails: the file is written, the misnamed column in plaintext.
 - **With it:** 712 passed, net8.0 and net10.0 (the whole suite, when the unit was verified on upstream `658e1ca` with 6 applied first).
 
 ## Upstream
@@ -42,4 +47,5 @@ Not yet proposed. Upstream accepts only hand-written issues and pull requests: a
 
 ## Compatibility
 
-None: a fix or an addition; code that used upstream's API behaves as before.
+None: a fix or an addition; code that used upstream's API behaves as before. Within the fork, a `ColumnKeys` entry
+that names no leaf column now throws when the writer is created, where it was silently ignored.

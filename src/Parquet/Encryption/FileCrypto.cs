@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using Parquet.File;
 using Parquet.Meta;
 using Parquet.Meta.Proto;
 
@@ -107,6 +108,21 @@ sealed class FileEncryptor {
     }
 
     public bool EncryptedFooter => !_options.PlaintextFooter;
+
+    /// <summary>
+    /// Throws when <see cref="ParquetEncryptionOptions.ColumnKeys"/> names a column that is not a leaf of the schema:
+    /// its key would go unused, and the column it was meant for would be written in plaintext.
+    /// </summary>
+    public void CheckColumnKeys(ThriftFooter footer) {
+        if(_options.ColumnKeys == null)
+            return;
+        var known = new HashSet<string>(footer.GetWriteableSchema().Select(e => string.Join(".", footer.GetPath(e).ToList())));
+        string[] unknown = _options.ColumnKeys.Keys.Where(k => !known.Contains(k)).ToArray();
+        if(unknown.Length > 0)
+            throw new ParquetException(
+                $"encryption column keys name columns that are not in the schema: {string.Join(", ", unknown)}. " +
+                "Column paths are dot-separated leaf paths, such as a.b.list.element");
+    }
 
     private (byte[] key, ParquetColumnKey? own)? KeyOf(IEnumerable<string> path) {
         if(_options.ColumnKeys == null)

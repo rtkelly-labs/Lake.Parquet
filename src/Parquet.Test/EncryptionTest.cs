@@ -208,4 +208,21 @@ public class EncryptionTest : TestBase {
     public async Task Keys_must_be_aes_sized() =>
         await Assert.ThrowsAsync<ArgumentException>(() => ParquetWriter.CreateAsync(new ParquetSchema(new DataField<int>("a")),
             new MemoryStream(), new ParquetOptions { Encryption = new ParquetEncryptionOptions { FooterKey = new byte[10] } }));
+
+    [Theory]
+    [InlineData("Nmae")]                // a typo
+    [InlineData("Tags/list/element")]   // FieldPath's separator, not the dotted path
+    public async Task Column_keys_must_name_leaf_columns(string path) {
+        var options = new ParquetOptions {
+            Encryption = new ParquetEncryptionOptions {
+                FooterKey = FooterKey,
+                ColumnKeys = new Dictionary<string, ParquetColumnKey> { ["Name"] = new(NameKey), [path] = new(Key256) }
+            }
+        };
+        ParquetException e = await Assert.ThrowsAsync<ParquetException>(() =>
+            ParquetSerializer.SerializeAsync(Records(10), new MemoryStream(), options));
+        Assert.Contains(path, e.Message);
+        Assert.DoesNotContain("Name,", e.Message);
+        Assert.Contains("dot-separated", e.Message);
+    }
 }

@@ -101,6 +101,7 @@ public sealed class ParquetWriter : ParquetActor, IAsyncDisposable {
             if(_footer == null) {
                 // totalRowCount is set to 0 with expectation that it will be updated at the end of writing (see DisposeCore)
                 _footer = new ThriftFooter(_schema, 0, _options);
+                _encryptor?.CheckColumnKeys(_footer);
 
                 //file starts with magic
                 await WriteMagicAsync();
