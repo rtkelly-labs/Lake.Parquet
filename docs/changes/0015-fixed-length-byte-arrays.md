@@ -16,6 +16,10 @@ A feature: unit 12 of the review guide that this stack replaced. The
 
 - **Commits:** part of `54efd9a` (`DataField.FixedLength`, `SchemaEncoder`, `EncodeFixed`, `FixedLengthByteArrayTest`).
 - **Review:** API naming (`FixedLength` on `DataField`, `int?`). A value of the wrong length throws `ParquetException`.
+- **Validation:** `FixedLength` must be positive: setting 0 or less throws `ArgumentOutOfRangeException`, as it would
+  be written as an invalid `type_length`. Reading a FIXED_LEN_BYTE_ARRAY column whose `type_length` is missing or not
+  positive (some writers leave it 0) still works as upstream's, and leaves `FixedLength` null
+  (`FixedLengthByteArrayTest.A_length_that_is_not_positive_is_refused`, `A_file_whose_length_is_not_positive_still_reads`).
 
 ## Evaluation
 

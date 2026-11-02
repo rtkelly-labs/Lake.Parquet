@@ -211,9 +211,15 @@ public class DataField : Field, ICloneable {
 
     /// <summary>
     /// For byte array fields: store every value as exactly this many bytes, as FIXED_LEN_BYTE_ARRAY (for example
-    /// Iceberg's <c>fixed[n]</c>); null for variable-length BYTE_ARRAY. Set when reading such a column.
+    /// Iceberg's <c>fixed[n]</c>); null for variable-length BYTE_ARRAY. Set when reading such a column. Must be positive.
     /// </summary>
-    public int? FixedLength { get; set; }
+    public int? FixedLength {
+        get => _fixedLength;
+        set => _fixedLength = value is not <= 0 ? value
+            : throw new ArgumentOutOfRangeException(nameof(value), value, "a FIXED_LEN_BYTE_ARRAY length must be positive");
+    }
+
+    private int? _fixedLength;
 
     internal bool IsCompatibleWith(Type structType) {
         return structType == ClrType ||

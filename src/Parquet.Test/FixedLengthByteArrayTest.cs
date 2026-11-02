@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -57,5 +58,28 @@ public class FixedLengthByteArrayTest {
         await using ParquetReader reader = await ParquetReader.CreateAsync(file);
         Assert.Equal(Meta.Type.BYTE_ARRAY, reader.Metadata!.Schema[1].Type);
         Assert.Null(reader.Schema.DataFields[0].FixedLength);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void A_length_that_is_not_positive_is_refused(int length) {
+        var field = new DataField<byte[]>("hash");
+        Assert.Throws<ArgumentOutOfRangeException>(() => field.FixedLength = length);
+        Assert.Null(field.FixedLength);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(null)]
+    public void A_file_whose_length_is_not_positive_still_reads(int? typeLength) {
+        // as upstream reads it: some writers leave FIXED_LEN_BYTE_ARRAY's length 0 (special/all_nulls_no_booleans.parquet)
+        var se = new Meta.SchemaElement {
+            Name = "b", Type = Meta.Type.FIXED_LEN_BYTE_ARRAY, TypeLength = typeLength,
+            RepetitionType = Meta.FieldRepetitionType.OPTIONAL
+        };
+        int i = 0;
+        var field = (DataField)Parquet.Encodings.SchemaEncoder.Decode(new List<Meta.SchemaElement> { se }, new ParquetOptions(), ref i, out _)!;
+        Assert.Null(field.FixedLength);
     }
 }

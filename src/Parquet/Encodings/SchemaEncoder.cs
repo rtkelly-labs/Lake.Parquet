@@ -372,7 +372,7 @@ static class SchemaEncoder {
         df.IsNullable = isNullable;
         df.IsArray = isArray;
         df.SchemaElement = se;
-        if(se.Type == Type.FIXED_LEN_BYTE_ARRAY && systemType == typeof(byte[]))
+        if(se.Type == Type.FIXED_LEN_BYTE_ARRAY && systemType == typeof(byte[]) && se.TypeLength > 0)
             df.FixedLength = se.TypeLength;
         return true;
     }
