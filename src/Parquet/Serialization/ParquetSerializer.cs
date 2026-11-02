@@ -389,7 +389,8 @@ public static class ParquetSerializer {
         return result;
     }
 
-    private static DataField? MakeForReading(ParquetSchema fileSchema, ParquetSchema classSchema, DataField assemblerField, ParquetOptions? options) {
+    private static DataField? MakeForReading(ParquetSchema fileSchema, ParquetSchema classSchema, DataField assemblerField, ParquetOptions? options,
+        ref Dictionary<DataField, string>? classPaths, ref Dictionary<string, DataField>? filePaths) {
         DataField? fileField;
         StringComparison comparison = options != null && options.PropertyNameCaseInsensitive
             ? StringComparison.OrdinalIgnoreCase
@@ -405,9 +406,16 @@ public static class ParquetSerializer {
 
         // Lists and maps whose container and element groups are named differently from the class schema's
         // ("array", "bag", "<name>_tuple", "key_value" and so on, from other writers): match by field names only.
-        if(fileField == null && LogicalPaths(classSchema).TryGetValue(assemblerField, out string? logical)) {
-            fileField = LogicalPaths(fileSchema)
-                .FirstOrDefault(p => p.Value.Equals(logical, comparison)).Key;
+        // Both path maps are built once per row group, when a field first needs them.
+        if(fileField == null && (classPaths ??= LogicalPaths(classSchema)).TryGetValue(assemblerField, out string? logical)) {
+            if(filePaths == null) {
+                // the first field with each path, as a search in schema order finds it
+                filePaths = new Dictionary<string, DataField>(comparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+                foreach(KeyValuePair<DataField, string> p in LogicalPaths(fileSchema))
+                    if(!filePaths.ContainsKey(p.Value))
+                        filePaths[p.Value] = p.Key;
+            }
+            filePaths.TryGetValue(logical, out fileField);
         }
 
         if(fileField == null)
@@ -458,11 +466,13 @@ public static class ParquetSerializer {
             }
         }
 
+        Dictionary<DataField, string>? classPaths = null;
+        Dictionary<string, DataField>? filePaths = null;
         foreach(FieldAssembler<T> fasm in asm.FieldAssemblers) {
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            DataField? readerField = MakeForReading(schema, asm.Schema, fasm.Field, options);
+            DataField? readerField = MakeForReading(schema, asm.Schema, fasm.Field, options, ref classPaths, ref filePaths);
 
             // skips column deserialisation if it doesn't exist in file's schema
             if(readerField == null)
