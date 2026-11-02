@@ -4,10 +4,7 @@
 <#@ output extension=".cs" #>
 <#
     var supportedTypes = new[] {
-        new { Type = "short", BitPackingType = "int", RequiresConversion = true },
-        new { Type = "ushort", BitPackingType = "int", RequiresConversion = true },
         new { Type = "int", BitPackingType = "int", RequiresConversion = false },
-        new { Type = "uint", BitPackingType = "long", RequiresConversion = true },
         new { Type = "long", BitPackingType = "long", RequiresConversion = false },
         new { Type = "ulong", BitPackingType = "long", RequiresConversion = true }
     };

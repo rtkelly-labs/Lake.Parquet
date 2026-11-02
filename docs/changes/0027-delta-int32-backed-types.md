@@ -13,7 +13,10 @@ depends_on: [0025]
 The encoder computed deltas in the values' own width: wrapping at 16 bits for `short`/`ushort`, unsigned for
 `uint`. Parquet.Net read its own files back, but other readers did not: `[-32768, 32767, 0]` read back in
 parquet-cpp as `[-32768, -32769, -65536]`. The values are now widened to `int` to encode and narrowed after
-decoding, which also reads files other writers produce correctly.
+decoding, which also reads files other writers produce correctly. Nothing calls the narrow kernels after that, so
+they are deleted: the `short`, `ushort` and `uint` entries of `DeltaBinaryPackedEncoder.Variations.tt` (and their
+`EncodeShort`, `DecodeShort`, `FlushShortBlock`, and the same for `Ushort` and `Uint`, from the generated file,
+regenerated from the template) and `CalculateBitWidth` for `Span<short>`, `Span<ushort>` and `Span<uint>`.
 
 ## Evaluation
 

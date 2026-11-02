@@ -243,33 +243,6 @@ static partial class DeltaBinaryPackedEncoder {
     }
 
     //this extension method calculates the position of the most significant bit that is set to 1
-    static int CalculateBitWidth(this Span<short> span) {
-        int mask = 0;
-        for(int i = 0; i < span.Length; i++) {
-            mask |= (int)span[i];
-        }
-        return 32 - mask.NumberOfLeadingZerosInt();
-    }
-
-    //this extension method calculates the position of the most significant bit that is set to 1
-    static int CalculateBitWidth(this Span<ushort> span) {
-        int mask = 0;
-        for(int i = 0; i < span.Length; i++) {
-            mask |= span[i];
-        }
-        return 32 - mask.NumberOfLeadingZerosInt();
-    }
-
-    //this extension method calculates the position of the most significant bit that is set to 1
-    static int CalculateBitWidth(this Span<uint> span) {
-        long mask = 0;
-        for(int i = 0; i < span.Length; i++) {
-            mask |= span[i];
-        }
-        return 64 - mask.NumberOfLeadingZerosLong();
-    }
-
-    //this extension method calculates the position of the most significant bit that is set to 1
     static int CalculateBitWidth(this Span<ulong> span) {
         ulong mask = 0;
         for(int i = 0; i < span.Length; i++) {
