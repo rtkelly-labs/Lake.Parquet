@@ -16,6 +16,8 @@ did for the big-endian bit-packing kernels:
   from its `.tt`): `EncodeShort`, `DecodeShort`, `FlushShortBlock` and the same for `Ushort` and `Uint`, 9 members.
   `lake(0027)` routes these types through the `int` kernels (the format computes INT32 deltas in 32-bit two's
   complement, which the narrow kernels did not), so nothing calls them since; neither does any test.
+  **Withdrawn:** `lake(0027)` now deletes them from the template and the generated file, so their 9 entries left
+  the manifest.
 - **Thrift codecs of the page index and bloom filters** (`Meta/Parquet.cs`): `Read` and `Write` of `ColumnIndex`,
   `OffsetIndex`, `PageLocation`, `BloomFilterHeader` and its `BloomFilterAlgorithm`, `SplitBlockAlgorithm`,
   `BloomFilterHash`, `XxHash`, `BloomFilterCompression` and `Uncompressed`, 20 members. The library neither reads nor
@@ -23,7 +25,8 @@ did for the big-endian bit-packing kernels:
   referenced only by one another. The public classes stay, so the API is unchanged; only their internal codecs go.
   When the page index or bloom filters are implemented (Lake.NET's roadmap), their entries leave the manifest in the
   same change. **Withdrawn:** the page index and bloom filters are being implemented (reading, then writing), so these
-  20 entries left the manifest again before that work; only the 9 delta variants are still left out.
+  20 entries left the manifest again before that work. With the delta variants deleted at their source, this change
+  leaves nothing out any more: its entries are all withdrawn.
 
 The entries were generated from the source and hashed with `StripMembers.cs --hashes`. A hash that changes or a
 caller that appears fails the Lake build.
