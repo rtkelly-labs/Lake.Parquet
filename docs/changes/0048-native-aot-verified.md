@@ -25,19 +25,17 @@ own AOT consumers. Analyzer-clean is a claim; this makes it a build error to bre
     DELTA_BINARY_PACKED) and dictionary indexes of 1 to 16 bits; 16-bit and unsigned integers under delta, `Interval`
     and `BigDecimal`; columns declared by physical type (`RawDataField`) with every logical type (ENUM, JSON, BSON,
     FLOAT16, GEOMETRY, GEOGRAPHY, TIME, UNKNOWN) and unsigned statistics; decimals too large for their precision
-    refused; INT96 as `BigInteger`; `string` and `byte[]` values; writing to a stream that cannot seek; the schema API
-    and key-value metadata; and a file parquet-cpp wrote with what the library never writes itself (page index, bloom
-    filters, page checksums, data page v2, sorting columns, column orders, size and page encoding statistics, FLOAT16,
-    JSON and UUID columns: `data/lake_metadata_features.parquet`, embedded), read, appended to so that its footer is
-    rewritten, and read again; a second parquet-cpp file of logical types under DELTA_BINARY_PACKED, DELTA_BYTE_ARRAY,
+    refused; `string` and `byte[]` values; writing to a stream that cannot seek; the schema API and key-value
+    metadata; a parquet-cpp file of logical types under DELTA_BINARY_PACKED, DELTA_BYTE_ARRAY,
     DELTA_LENGTH_BYTE_ARRAY and BYTE_STREAM_SPLIT and decimals of precision 1 to 38, which must decode to what its
     plain-encoded twin decodes to, with decimals as `decimal` and `BigDecimal` and dates as `DateTime` and `DateOnly`;
-    every `DateTimeDataField` format and unit; a 100,003-value boolean column; a one-value dictionary; appends with
-    another schema refused; a GEOMETRY file from parquet-cpp, its geospatial statistics read before and after a footer
-    rewrite; page indexes and bloom filters read from a parquet-cpp file and written by the library; footer structures
-    the library never writes itself (IEEE 754 total and INT96 timestamp column orders, a VARIANT group, a GEOGRAPHY
-    column) read from apache/parquet-testing files and kept through a footer rewrite (1,085 checks; enum fields' nullable type is the same natively, and enum columns
-    are refused alike: they are the serializer's, which Lake.Parquet leaves out);
+    every `DateTimeDataField` format and unit but DATE; a 100,003-value boolean column; a one-value dictionary; appends
+    with another schema refused; a GEOMETRY file from parquet-cpp and its geospatial statistics; footer structures
+    the library never writes itself (the INT96 timestamp column order, a VARIANT group, a GEOGRAPHY column) read
+    from apache/parquet-testing files and kept through a footer rewrite (CHECKS checks; enum fields' nullable type is the same natively, and enum columns
+    are refused alike: they are the serializer's, which Lake.Parquet leaves out). The checks that need later changes
+    (INT96 as `BigInteger`, files with FLOAT16 columns, DATE, geospatial statistics through a footer rewrite, page indexes and
+    bloom filters) are `lake(0089)`'s;
   - `cases`: generated cases (every kind and shape, codec, hint, page layout, encryption): values, levels, field IDs,
     row counts and statistics read back exactly;
   - `read`/`write`: files the JIT build wrote read natively, and files the native build wrote read on the JIT; and
@@ -66,7 +64,7 @@ publishing the suite with `PublishAot` and `TrimmerSingleWarn=false` analyses th
 reported on its own. Both report none, and the canary step proves they look at uncalled code (it fails with
 `IL3050` and `IL2057`). The native runs then show that the code behaves the same compiled ahead of time.
 
-Coverage is now 90.6% of the package's lines (12,235 of 13,507, the package grown by the page index and bloom filters), with the checks above and with uncalled code left
+Coverage is now 90.6% of the package's lines (12,235 of 13,507, the package grown by the page index and bloom filters), with the checks above and `lake(0089)`'s, and with uncalled code left
 out of the package (`lake(0050)`, `lake(0051)`, `lake(0054)`). The wider checks found four upstream bugs, fixed in
 `lake(0052)` (files with a FLOAT16 column could not be opened), `lake(0053)` (INT96 as `BigInteger` could be neither
 written nor read), `lake(0055)` (a `DateTime` written as DATE before 1970, or just before midnight, was stored as
