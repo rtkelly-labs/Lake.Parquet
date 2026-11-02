@@ -1,60 +1,93 @@
+using System;
+using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
+using Parquet.Meta;
+using Parquet.Meta.Proto;
 using Parquet.Schema;
 using Xunit;
-using PS = ParquetSharp;
 
 namespace Parquet.Test.Encodings;
 
 /// <summary>
 /// short and ushort are stored as INT32, so BYTE_STREAM_SPLIT gives them four streams, as int. Two streams (their
 /// in-memory width) made files parquet-cpp rejects ("data size not aligned with type INT32").
+/// data/parquet-cpp/byte_stream_split_int16.parquet was written by parquet-cpp (docs/changes/0026-*.md).
 /// </summary>
-public class ByteStreamSplitInt16Test {
+public class ByteStreamSplitInt16Test : TestBase {
 
-    static async Task<string> WriteAsync<T>(T[] values) where T : struct {
+    static async Task<byte[]> WriteAsync<T>(T[] values) where T : struct {
         var field = new DataField<T>("v");
-        var options = new ParquetOptions();
+        var options = new ParquetOptions { CompressionMethod = CompressionMethod.None };
         options.ColumnEncodingHints["v"] = EncodingHint.ByteSplitStream;
-        string path = Path.GetTempFileName();
-        await using(FileStream fs = System.IO.File.Create(path))
-        await using(ParquetWriter writer = await ParquetWriter.CreateAsync(new ParquetSchema(field), fs, options)) {
+        using var ms = new MemoryStream();
+        await using(ParquetWriter writer = await ParquetWriter.CreateAsync(new ParquetSchema(field), ms, options)) {
             using ParquetRowGroupWriter rg = writer.CreateRowGroup();
             await rg.WriteAsync<T>(field, values);
         }
-        return path;
+        return ms.ToArray();
     }
 
-    static int[] ReadWithParquetCpp(string path, int count) {
-        using var file = new PS.ParquetFileReader(path);
-        using PS.RowGroupReader rg = file.RowGroup(0);
-        using var column = (PS.ColumnReader<int>)rg.Column(0);
-        int[] values = new int[count];
-        column.ReadBatch(count, values, out _);
-        return values;
+    /// <summary>The values of the only data page of a file's only (required) column.</summary>
+    static async Task<byte[]> PageValuesAsync(byte[] file) {
+        using var ms = new MemoryStream(file);
+        long offset;
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(ms, leaveStreamOpen: true)) {
+            offset = reader.Metadata!.RowGroups[0].Columns[0].MetaData!.DataPageOffset;
+        }
+        ms.Position = offset;
+        PageHeader header = PageHeader.Read(new ThriftCompactProtocolReader(ms));
+        Assert.Equal(Meta.Encoding.BYTE_STREAM_SPLIT, header.DataPageHeader!.Encoding);
+        return file.AsSpan((int)ms.Position, header.CompressedPageSize).ToArray();
     }
 
-    static async Task<T[]> ReadBackAsync<T>(string path, int count) where T : struct {
-        await using ParquetReader reader = await ParquetReader.CreateAsync(path);
+    /// <summary>The spec's layout: four streams, stream j holding byte j of every value as a little-endian INT32.</summary>
+    static byte[] Int32Streams(int[] values) {
+        byte[] streams = new byte[values.Length * sizeof(int)];
+        Span<byte> bytes = stackalloc byte[sizeof(int)];
+        for(int i = 0; i < values.Length; i++) {
+            BinaryPrimitives.WriteInt32LittleEndian(bytes, values[i]);
+            for(int j = 0; j < sizeof(int); j++) {
+                streams[(j * values.Length) + i] = bytes[j];
+            }
+        }
+        return streams;
+    }
+
+    static async Task<T[]> ReadAsync<T>(Stream file, string column, int count) where T : struct {
+        await using ParquetReader reader = await ParquetReader.CreateAsync(file);
         using ParquetRowGroupReader rg = reader.OpenRowGroupReader(0);
         T[] values = new T[count];
-        await rg.ReadRawAsync<T>(reader.Schema.GetDataFields()[0], values, null, null);
+        await rg.ReadRawAsync<T>(reader.Schema.GetDataFields().Single(f => f.Name == column), values, null, null);
         return values;
     }
 
     [Fact]
     public async Task Shorts_are_split_as_int32() {
         short[] values = { 1, -2, 300, short.MinValue, short.MaxValue };
-        string path = await WriteAsync(values);
-        Assert.Equal(new[] { 1, -2, 300, short.MinValue, short.MaxValue }, ReadWithParquetCpp(path, values.Length));
-        Assert.Equal(values, await ReadBackAsync<short>(path, values.Length));
+        byte[] file = await WriteAsync(values);
+        Assert.Equal(Int32Streams(values.Select(v => (int)v).ToArray()), await PageValuesAsync(file));
+        Assert.Equal(values, await ReadAsync<short>(new MemoryStream(file), "v", values.Length));
     }
 
     [Fact]
     public async Task Ushorts_are_split_as_int32() {
-        ushort[] values = { 1, 2, 65535, 32768 };
-        string path = await WriteAsync(values);
-        Assert.Equal(new[] { 1, 2, 65535, 32768 }, ReadWithParquetCpp(path, values.Length));
-        Assert.Equal(values, await ReadBackAsync<ushort>(path, values.Length));
+        ushort[] values = { 1, 2, 65535, 32768, 0 };
+        byte[] file = await WriteAsync(values);
+        Assert.Equal(Int32Streams(values.Select(v => (int)v).ToArray()), await PageValuesAsync(file));
+        Assert.Equal(values, await ReadAsync<ushort>(new MemoryStream(file), "v", values.Length));
+    }
+
+    [Fact]
+    public async Task Shorts_from_parquet_cpp() {
+        using Stream file = OpenTestFile("parquet-cpp/byte_stream_split_int16.parquet");
+        Assert.Equal(new short[] { 1, -2, 300, short.MinValue, short.MaxValue }, await ReadAsync<short>(file, "s", 5));
+    }
+
+    [Fact]
+    public async Task Ushorts_from_parquet_cpp() {
+        using Stream file = OpenTestFile("parquet-cpp/byte_stream_split_int16.parquet");
+        Assert.Equal(new ushort[] { 1, 2, 65535, 32768, 0 }, await ReadAsync<ushort>(file, "u", 5));
     }
 }
