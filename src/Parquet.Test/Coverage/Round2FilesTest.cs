@@ -17,7 +17,7 @@ using Encoding = Parquet.Meta.Encoding;
 namespace Parquet.Test.Coverage;
 
 /// <summary>
-/// The second round of lines the suite did not run (lake(0081)), through whole files: encryption failures, page index
+/// The second round of lines the suite did not run (lake(0083)), through whole files: encryption failures, page index
 /// and bloom filter edges, corrupt pages and footers, paged statistics, compression levels.
 /// </summary>
 public class Round2FilesTest {
