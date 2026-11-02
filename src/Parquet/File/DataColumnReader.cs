@@ -383,6 +383,8 @@ class DataColumnReader {
             case Meta.Type.FIXED_LEN_BYTE_ARRAY when encoding == Encoding.BYTE_STREAM_SPLIT: {
                     // stream j holds byte j of every value
                     int k = _schemaElement.TypeLength ?? throw new ParquetException($"{_dataField.Path} has no type length");
+                    if(src.Length < (long)count * k)
+                        throw new ParquetException($"BYTE_STREAM_SPLIT page of {_dataField.Path} holds {src.Length} bytes, too few for {count} values of {k} bytes");
                     byte[] plain = new byte[count * k];
                     for(int i = 0; i < count; i++) {
                         for(int j = 0; j < k; j++) {

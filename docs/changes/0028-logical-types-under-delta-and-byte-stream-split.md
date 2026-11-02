@@ -21,7 +21,9 @@ values, laid out as PLAIN, and converted by the PLAIN decoder, as PLAIN pages ar
   such column with a non-plain encoding failed.
 - **Test:** `ForeignEncodingsTest`: timestamps, dates and decimals under delta and byte stream split, int8
   under delta, UUIDs under byte stream split and delta byte array, all written by parquet-cpp; they throw
-  without the change.
+  without the change. A fixed-length BYTE_STREAM_SPLIT page too short for its values is refused with
+  `ParquetException` rather than `IndexOutOfRangeException` (`A_truncated_fixed_length_byte_stream_split_page_is_refused`,
+  a hand-built file).
 - **Suite:** the whole suite passes with it (with every change of the stack, 809 passed, 3 skipped, on net8.0 and
   net10.0), and the conformance harness's 2,000 cases pass in both directions.
 
@@ -34,4 +36,4 @@ test project, so it depends on 0025; upstream may prefer committed fixture files
 
 ## Compatibility
 
-None: pages that failed now read.
+None: pages that failed now read; a truncated fixed-length BYTE_STREAM_SPLIT page throws `ParquetException`.

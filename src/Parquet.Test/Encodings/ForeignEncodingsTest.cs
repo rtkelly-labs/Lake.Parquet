@@ -93,6 +93,50 @@ public class ForeignEncodingsTest : IDisposable {
         Assert.Equal(guids, await ReadAsync<Guid>(path, guids.Length));
     }
 
+    [Fact]
+    public async Task A_truncated_fixed_length_byte_stream_split_page_is_refused() {
+        // two 16-byte UUIDs need 32 bytes; the page holds 20
+        var leaf = new Meta.SchemaElement {
+            Name = "u", Type = Meta.Type.FIXED_LEN_BYTE_ARRAY, TypeLength = 16, RepetitionType = Meta.FieldRepetitionType.REQUIRED,
+            LogicalType = new Meta.LogicalType { UUID = new Meta.UUIDType() },
+        };
+        byte[] pageData = new byte[20];
+        var header = new Meta.PageHeader {
+            Type = Meta.PageType.DATA_PAGE, UncompressedPageSize = pageData.Length, CompressedPageSize = pageData.Length,
+            DataPageHeader = new Meta.DataPageHeader {
+                NumValues = 2, Encoding = Meta.Encoding.BYTE_STREAM_SPLIT,
+                DefinitionLevelEncoding = Meta.Encoding.RLE, RepetitionLevelEncoding = Meta.Encoding.RLE,
+            },
+        };
+        using var page = new MemoryStream();
+        header.Write(new Meta.Proto.ThriftCompactProtocolWriter(page));
+        page.Write(pageData);
+        var meta = new Meta.FileMetaData {
+            Version = 1, NumRows = 2,
+            Schema = [new Meta.SchemaElement { Name = "schema", NumChildren = 1 }, leaf],
+            RowGroups = [new Meta.RowGroup {
+                NumRows = 2, TotalByteSize = page.Length,
+                Columns = [new Meta.ColumnChunk {
+                    FileOffset = 4,
+                    MetaData = new Meta.ColumnMetaData {
+                        Type = Meta.Type.FIXED_LEN_BYTE_ARRAY, Encodings = [Meta.Encoding.BYTE_STREAM_SPLIT], PathInSchema = ["u"],
+                        Codec = Meta.CompressionCodec.UNCOMPRESSED, NumValues = 2, DataPageOffset = 4,
+                        TotalUncompressedSize = page.Length, TotalCompressedSize = page.Length,
+                    },
+                }],
+            }],
+        };
+        using var footer = new MemoryStream();
+        meta.Write(new Meta.Proto.ThriftCompactProtocolWriter(footer));
+        byte[] file = [.. "PAR1"u8, .. page.ToArray(), .. footer.ToArray(), .. BitConverter.GetBytes((int)footer.Length), .. "PAR1"u8];
+
+        await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file));
+        using ParquetRowGroupReader rg = reader.OpenRowGroupReader(0);
+        ParquetException e = await Assert.ThrowsAsync<ParquetException>(() =>
+            rg.ReadRawAsync<Guid>(reader.Schema.GetDataFields()[0], new Guid[2], null, null).AsTask());
+        Assert.Contains("too few for 2 values of 16 bytes", e.Message);
+    }
+
     static void WriteFixed(PS.ColumnWriter<PS.FixedLenByteArray> writer, byte[][] values) {
         IntPtr block = Marshal.AllocHGlobal(values.Sum(v => v.Length));
         try {
