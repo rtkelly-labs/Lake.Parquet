@@ -331,6 +331,10 @@ class DataColumnWriter {
         bool deltaEncode = _options.GetEncodingHint(wc.Field) == EncodingHint.DeltaBinaryPacked && DeltaBinaryPackedEncoder.CanEncode(wc.Values);
         bool byteSplitStreamEncode = _options.GetEncodingHint(wc.Field) == EncodingHint.ByteSplitStream && ByteStreamSplitEncoder.IsSupported(typeof(T));
         List<(int Start, int End)> pages = SplitPages(wc, _options.MaxDataPageValues);
+        if(_encryptor != null && pages.Count > short.MaxValue + 1)
+            // a page's AAD holds its ordinal as a 16-bit integer (parquet-format Encryption.md)
+            throw new ParquetException($"column '{string.Join(".", chunk.MetaData!.PathInSchema)}' splits into {pages.Count} data pages, " +
+                $"more than the {short.MaxValue + 1} an encrypted column chunk can hold; raise MaxDataPageValues or write smaller row groups");
         bool paged = pages.Count > 1;
         if(paged && !wc.HasDictionary) {
             // the chunk's statistics, once over every value; each page is then encoded without them

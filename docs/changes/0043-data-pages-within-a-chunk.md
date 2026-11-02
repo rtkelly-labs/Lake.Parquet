@@ -25,12 +25,19 @@ depends_on: [0006, 0008, 0009, 0015, 0016, 0017, 0025, 0041]
   - Statistics computed through `ParquetPlainEncoder.Encode(values, Stream.Null, ...)` encoded every value to
     discard it; that call now computes the statistics alone. This also speeds up byte stream split pages, which
     computed theirs the same way.
+- **A limit under encryption:** a data page's AAD holds its ordinal in the chunk as a 16-bit integer
+  (parquet-format `Encryption.md`; parquet-mr and parquet-cpp refuse more pages too), so an encrypted chunk holds at
+  most 32,768 data pages (ordinals 0 to 32,767). A small `MaxDataPageValues` on a large row group can exceed it: the
+  writer then throws a `ParquetException` naming the column, its page count and the limit, before writing the
+  chunk's data pages, rather than `lake(0024)`'s generic `NotSupportedException` from the AAD part-way through.
 
 ## Evaluation
 
 - **Tests:** `DataPageSplitTest`: unset is one page; 1,000 rows at 100 values a page are ten pages, plain, delta and
   byte stream split, with pages entirely of nulls, read back exactly by this library and by parquet-cpp (the delta
-  case fails without the header fix); a list column's pages all start a row and its levels and values read back.
+  case fails without the header fix); a list column's pages all start a row and its levels and values read back;
+  an encrypted chunk of 32,768 one-value pages reads back, and one of 32,769 throws the `ParquetException` (without
+  the check, a `NotSupportedException` that names neither the column nor the option).
   The conformance harness generates the option in half its cases (`lake(0044)`): 10,000 fresh seeds pass in each
   direction, nested shapes, every encoding hint, codec and encryption included.
 - **Cost:** 1M strings, 10% null, pages of 65,536 values against one page: write 317 against 315 ms, read as UTF-8
@@ -43,4 +50,5 @@ Not yet proposed: a person proposes it from `lake/change/0043-data-pages-within-
 ## Compatibility
 
 None while the option is unset. With it set, files have several data pages per chunk, which every reader handles,
-and those pages have no page-level statistics.
+and those pages have no page-level statistics. With encryption, a chunk that would split into more than 32,768
+pages is refused.
