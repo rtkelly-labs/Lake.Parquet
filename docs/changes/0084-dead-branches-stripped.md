@@ -20,10 +20,13 @@ and why. This leaves out the ones no caller can reach, with `lake(0075)`'s branc
   it.
 - **`BigDecimal.WriteBytes`'s `bytesWritten > size` check.** `TryWriteBytes` has already guaranteed it.
 - **`WritingColumn.Pack`'s `_dictionary == null` check.** The cast it guards cannot fail.
-- **`ParquetRowGroupWriter.WriteAsyncInternal`'s `field == null` check.** The column validation before it throws
-  first.
 - **`MemoryExtensions.AsReadOnlyMemory(string)` and `AsReadOnlyMemory(byte[])`.** Only the left-out serializer called
   them.
+
+`ParquetRowGroupWriter.WriteAsyncInternal`'s `field == null` check stays, although no public call reaches it: it is
+unreachable only because each caller builds the column first (`WritingColumn<T>.NewWritingColumn`, which throws for a
+null field), and a strip that relies on another method's behaviour would go stale unseen if that method changed.
+`Coverage/BranchesFromInsideTest` runs it from the inside, through reflection.
 
 Seven other unreachable null checks the round listed stay, because the compiler's nullable analysis relies on them
 and the package builds with warnings as errors. Stripping them fails the build, which is how they were found:
@@ -36,7 +39,8 @@ and the package builds with warnings as errors. Stripping them fails the build, 
 ## Evaluation
 
 - **The renamed build's suite** (CI's `build` job, run locally): 1,018 passed, 1 skipped, on net8.0 and net10.0,
-  with 271 members and 5 branches left out.
+  with 271 members and 5 branches left out; with the `field == null` check kept and its test, 271 members and 4
+  branches.
 - **The plain build** is unchanged: the source keeps all of it.
 
 ## Upstream
