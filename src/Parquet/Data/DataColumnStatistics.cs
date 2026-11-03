@@ -102,11 +102,11 @@ public class DataColumnStatistics {
     internal Statistics ToThriftStatistics(SchemaElement tse) {
 
         if(!ParquetPlainEncoder.TryEncode(MinValue, tse, out byte[]? min)) {
-            throw new ArgumentException($"could not encode {MinValue}", nameof(MinValue));
+            throw new ArgumentException($"could not encode {MinValue}");
         }
 
         if(!ParquetPlainEncoder.TryEncode(MaxValue, tse, out byte[]? max)) {
-            throw new ArgumentException($"could not encode {MinValue}", nameof(MinValue));
+            throw new ArgumentException($"could not encode {MaxValue}");
         }
 
         // The deprecated min/max are compared signed by the readers that use them: like parquet-cpp, written only for
