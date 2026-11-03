@@ -145,7 +145,7 @@ class ThriftFooter {
         using var ms = new MemoryStream();
         _fileMeta.Write(new ThriftCompactProtocolWriter(ms));
         ms.Position = 0;
-        await ms.CopyToAsync(s);
+        await ms.CopyToAsync(s, cancellationToken);
         return ms.Length;
     }
 

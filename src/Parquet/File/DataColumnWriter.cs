@@ -215,14 +215,14 @@ class DataColumnWriter {
         //write the header in
         using(MemoryStream headerMs = _rmsMgr.GetStream()) {
             ph.Write(new Meta.Proto.ThriftCompactProtocolWriter(headerMs));
-            _stream.Flush();
+            await _stream.FlushAsync(cancellationToken);
 
             // write header
             int headerSize;
             if(_encryptor == null) {
                 headerSize = (int)headerMs.Length;
                 headerMs.Position = 0;
-                await headerMs.CopyToAsync(_stream);
+                await headerMs.CopyToAsync(_stream, cancellationToken);
             } else {
                 byte[] header = _encryptor.Header(headerMs.GetBuffer().AsSpan(0, (int)headerMs.Length), dictionary, pageOrdinal);
                 headerSize = header.Length;
