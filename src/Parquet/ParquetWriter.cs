@@ -85,7 +85,7 @@ public sealed class ParquetWriter : ParquetActor, IAsyncDisposable {
             if(Stream.Length == 0)
                 throw new IOException($"you can only append to existing streams, but current stream is empty.");
 
-            await ValidateFileAsync();
+            await ValidateFileAsync(cancellationToken: cancellationToken);
             if(HasEncryptedFooter)
                 throw new NotSupportedException("appending to encrypted files is not supported");
 
@@ -96,7 +96,7 @@ public sealed class ParquetWriter : ParquetActor, IAsyncDisposable {
 
             ValidateSchemasCompatible(_footer, _schema);
 
-            await GoBeforeFooterAsync();
+            await GoBeforeFooterAsync(cancellationToken);
         } else {
             if(_footer == null) {
                 // totalRowCount is set to 0 with expectation that it will be updated at the end of writing (see DisposeCore)
