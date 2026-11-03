@@ -15,7 +15,7 @@ class ReadStreamSubStream : Stream {
         if(!baseStream.CanSeek)
             throw new ArgumentException("Base stream must support seeking.");
         if(start < 0 || length < 0)
-            throw new ArgumentOutOfRangeException("Start and length must be non-negative.");
+            throw new ArgumentOutOfRangeException(start < 0 ? nameof(start) : nameof(length), "Start and length must be non-negative.");
         // Removed check for start + length > baseStream.Length to allow for streams that may grow or are not fully written yet.
 
         _baseStream = baseStream;
@@ -44,7 +44,7 @@ class ReadStreamSubStream : Stream {
         if(buffer == null)
             throw new ArgumentNullException(nameof(buffer));
         if(offset < 0 || count < 0 || offset + count > buffer.Length)
-            throw new ArgumentOutOfRangeException("Invalid offset/count.");
+            throw new ArgumentOutOfRangeException(offset < 0 ? nameof(offset) : nameof(count), "Invalid offset/count.");
 
         long remaining = _length - _position;
         if(remaining <= 0)
