@@ -9,7 +9,7 @@ depends_on: [0048, 0089, 0090, 0091]
 
 ## What and why
 
-Lake.NET decision 14: the Lake build gates the analyzer rules that find bugs, not style, using the .NET SDK's own
+Lake.NET decision 12: the Lake build gates the analyzer rules that find bugs, not style, using the .NET SDK's own
 analyzers.
 
 - `eng/lake/Lake.Parquet.globalconfig` raises seven rules to warnings. The project treats warnings as errors, so each

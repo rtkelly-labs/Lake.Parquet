@@ -332,7 +332,7 @@ jobs:
           echo "the analyzers refused the uncalled canary: $(grep -oE 'error IL[0-9]+' "$RUNNER_TEMP/canary.log" | sort -u | tr '\n' ' ')"
 
       # The bug rules (eng/lake/Lake.Parquet.globalconfig) fail the Lake build: one finding of each, or the config is
-      # not reaching the compiler (Lake.NET decisions.md, decision 14).
+      # not reaching the compiler (Lake.NET decisions.md, decision 12).
       - name: The bug rules fail the build
         if: runner.os == 'Linux'
         run: |
