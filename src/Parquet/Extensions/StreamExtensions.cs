@@ -23,8 +23,8 @@ static class StreamExtensions {
         return BitConverter.ToInt32(tmp, 0);
     }
 
-    public static async Task<int> ReadInt32Async(this Stream s) {
-        byte[] tmp = await s.ReadBytesExactlyAsync(sizeof(int));
+    public static async Task<int> ReadInt32Async(this Stream s, CancellationToken cancellationToken = default) {
+        byte[] tmp = await s.ReadBytesExactlyAsync(sizeof(int), cancellationToken);
         return BitConverter.ToInt32(tmp, 0);
     }
 
@@ -64,14 +64,14 @@ static class StreamExtensions {
     public static ReadSpanSubStream Sub(this Memory<byte> memory, long start, long length) =>
         new ReadSpanSubStream(memory.Slice((int)start, (int)length));
 
-    public static async Task<byte[]> ReadBytesExactlyAsync(this Stream s, int count) {
+    public static async Task<byte[]> ReadBytesExactlyAsync(this Stream s, int count, CancellationToken cancellationToken = default) {
         byte[] tmp = new byte[count];
 #if NET7_0_OR_GREATER
-        await s.ReadExactlyAsync(tmp, 0, count);
+        await s.ReadExactlyAsync(tmp, 0, count, cancellationToken);
 #else
         int read = 0;
         while(read < count) {
-            int r = await s.ReadAsync(tmp, read, count - read);
+            int r = await s.ReadAsync(tmp, read, count - read, cancellationToken);
             if(r == 0)
                 break;
             else

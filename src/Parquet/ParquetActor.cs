@@ -29,14 +29,14 @@ public class ParquetActor {
     /// </summary>
     /// <returns></returns>
     /// <exception cref="IOException"></exception>
-    protected async Task ValidateFileAsync(bool checkHead = true) {
+    protected async Task ValidateFileAsync(bool checkHead = true, CancellationToken cancellationToken = default) {
         _fileStream.Seek(-4, SeekOrigin.End);
-        byte[] tail = await _fileStream.ReadBytesExactlyAsync(4);
+        byte[] tail = await _fileStream.ReadBytesExactlyAsync(4, cancellationToken);
 
         byte[] head = tail;     // the tail's magic says whether the footer is encrypted; the head must match it
         if(checkHead) {
             _fileStream.Seek(0, SeekOrigin.Begin);
-            head = await _fileStream.ReadBytesExactlyAsync(4);
+            head = await _fileStream.ReadBytesExactlyAsync(4, cancellationToken);
         }
 
         bool plain = MagicBytes.SequenceEqual(head) && MagicBytes.SequenceEqual(tail);
@@ -56,9 +56,9 @@ public class ParquetActor {
 
     internal async ValueTask<Parquet.Meta.FileMetaData> ReadMetadataAsync(CancellationToken cancellationToken = default,
         Encryption.ParquetDecryptionOptions? decryption = null) {
-        int footerLength = await GoBeforeFooterAsync();
+        int footerLength = await GoBeforeFooterAsync(cancellationToken);
         LastFooterLength = footerLength;
-        byte[] footerData = await _fileStream.ReadBytesExactlyAsync(footerLength);
+        byte[] footerData = await _fileStream.ReadBytesExactlyAsync(footerLength, cancellationToken);
         if(HasEncryptedFooter) {
             (Meta.FileMetaData meta, Encryption.FileDecryptor decryptor) = Encryption.FileDecryptor.ReadEncryptedFooter(footerData, decryption);
             Decryptor = decryptor;
@@ -71,10 +71,10 @@ public class ParquetActor {
         return result;
     }
 
-    internal async ValueTask<int> GoBeforeFooterAsync() {
+    internal async ValueTask<int> GoBeforeFooterAsync(CancellationToken cancellationToken = default) {
         //go to -4 bytes (PAR1) -4 bytes (footer length number)
         _fileStream.Seek(-8, SeekOrigin.End);
-        int footerLength = await _fileStream.ReadInt32Async();
+        int footerLength = await _fileStream.ReadInt32Async(cancellationToken);
 
         //set just before footer starts
         _fileStream.Seek(-8 - footerLength, SeekOrigin.End);

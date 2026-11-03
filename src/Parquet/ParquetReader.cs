@@ -37,7 +37,7 @@ public class ParquetReader : ParquetActor, IAsyncDisposable {
     }
 
     private async Task InitialiseAsync(CancellationToken cancellationToken) {
-        await ValidateFileAsync(_parquetOptions.ValidateHeaderMagic);
+        await ValidateFileAsync(_parquetOptions.ValidateHeaderMagic, cancellationToken);
 
         //read metadata instantly, now
         _meta = await ReadMetadataAsync(cancellationToken, _parquetOptions.Decryption);
