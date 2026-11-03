@@ -9,7 +9,7 @@ namespace Parquet.Test.Extensions;
 /// <summary>A substream's argument exceptions name the argument that is out of range.</summary>
 public class SubStreamArgumentNamesTest {
 
-    static string? ParamName(Action a) => Assert.Throws<ArgumentOutOfRangeException>(a).ParamName;
+    static string? ParamName(Func<object> f) => Assert.Throws<ArgumentOutOfRangeException>(f).ParamName;
 
     [Fact]
     public void Span_substream_read_names_offset_or_count() {
