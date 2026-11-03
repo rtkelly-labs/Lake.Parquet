@@ -50,7 +50,7 @@ class ReadSpanSubStream : Stream {
         if(buffer == null)
             throw new ArgumentNullException(nameof(buffer));
         if(offset < 0 || count < 0 || offset + count > buffer.Length)
-            throw new ArgumentOutOfRangeException("Invalid offset/count.");
+            throw new ArgumentOutOfRangeException(offset < 0 ? nameof(offset) : nameof(count), "Invalid offset/count.");
 
         long remaining = Length - _position;
         if(remaining <= 0)
