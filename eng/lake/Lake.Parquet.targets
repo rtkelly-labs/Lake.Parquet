@@ -52,6 +52,13 @@
         -->
         <IsAotCompatible>true</IsAotCompatible>
     </PropertyGroup>
+    <!--
+      Analyzer rules that find bugs, as errors (Lake.Parquet.globalconfig). The compiler reads an EditorConfigFiles item
+      marked is_global as a global config.
+    -->
+    <ItemGroup Condition="'$(MSBuildProjectName)' == 'Parquet' and '$(LakeKeepSerializer)' != 'true'">
+        <EditorConfigFiles Include="$(MSBuildThisFileDirectory)Lake.Parquet.globalconfig" />
+    </ItemGroup>
     <ItemGroup Condition="'$(MSBuildProjectName)' == 'Parquet' and '$(LakeKeepSerializer)' != 'true'">
         <Compile Remove="Serialization\ParquetSerializer.cs;Serialization\ParquetClrSchemaExtensions.cs;Serialization\Dremel\**;Extensions\ExpressionExtensions.cs;Utils\FileMerger.cs;Data\RawColumnData.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Strip\*.cs" />
