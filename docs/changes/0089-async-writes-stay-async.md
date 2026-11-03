@@ -2,7 +2,7 @@
 title: "Asynchronous writes make no synchronous calls on the output, and pass on their token"
 kind: code
 status: fork-only
-depends_on: []
+depends_on: [0024, 0058]
 evidence: failing-test
 ---
 
