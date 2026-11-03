@@ -65,7 +65,7 @@ analyzers.
     makes unreachable. That is dead code, not a bug, and the rule's data-flow analysis is known for false positives.
   - IDE0059 (an unused assignment): 12 findings, none a bug, 8 of them in the generated `Meta/Parquet.cs`.
   - IDE0060 (an unused parameter): 21 findings. Seven are methods that take a `CancellationToken` and ignore it,
-    worth fixing on their own. The other 14 are unused on purpose, and gating would need a suppression in upstream
+    fixed on their own (`lake(0093)`). The other 14 are unused on purpose, and gating would need a suppression in upstream
     code for each.
   - Both IDE rules run only with `EnforceCodeStyleInBuild`, which also turns on upstream's style rules: 2,376
     parenthesis findings in the generated `BitPackedEncoder.cs` alone.
