@@ -2,7 +2,7 @@
 title: "Reading a file passes the caller's token to every asynchronous read"
 kind: code
 status: fork-only
-depends_on: [0011, 0023, 0024, 0035, 0057, 0058]
+depends_on: [0011, 0023, 0024, 0035, 0057, 0058, 0086]
 evidence: failing-test
 ---
 
