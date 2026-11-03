@@ -2,7 +2,7 @@
 title: "Argument exceptions name the argument, and an unencodable max is reported as the max"
 kind: code
 status: fork-only
-depends_on: [0074]
+depends_on: [0008, 0019]
 evidence: failing-test
 ---
 
@@ -30,8 +30,8 @@ Found by CA2208 in the analyzer evaluation.
 ## Evaluation
 
 - **Tests:**
-  - `Coverage/StreamWrappersTest` (`lake(0074)`) now also asserts each `ParamName`: `start`, `length`, `offset` and
-    `count`.
+  - `Extensions/SubStreamArgumentNamesTest` (3): each substream's `Read`, and `ReadStreamSubStream`'s constructor,
+    throw with `ParamName` `offset`, `count`, `start` or `length`, whichever is out of range.
   - `Writer/StatisticsEncodeFailureTest` (2): statistics whose maximum, then whose minimum, cannot be encoded for an
     `INT32` column throw with the message `could not encode` and that value.
 - **Without the change:** the three substream tests and both statistics tests fail.
