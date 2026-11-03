@@ -109,18 +109,18 @@ class DataColumnReader {
         }
     }
 
-    private async ValueTask<IMemoryOwner<byte>> ReadPageDataAsync(PageHeader ph) {
+    private async ValueTask<IMemoryOwner<byte>> ReadPageDataAsync(PageHeader ph, CancellationToken cancellationToken) {
         if(_decryptor != null) {
-            using var ms = new MemoryStream(await ReadEncryptedPageAsync(ph), false);
-            return await Compressor.Instance.Decompress(_compressionMethod, ms, ph.UncompressedPageSize);
+            using var ms = new MemoryStream(await ReadEncryptedPageAsync(ph, cancellationToken), false);
+            return await Compressor.Instance.Decompress(_compressionMethod, ms, ph.UncompressedPageSize, cancellationToken);
         }
         Stream src = _inputStream.Sub(_inputStream.Position, ph.CompressedPageSize);
-        return await Compressor.Instance.Decompress(_compressionMethod, src, ph.UncompressedPageSize);
+        return await Compressor.Instance.Decompress(_compressionMethod, src, ph.UncompressedPageSize, cancellationToken);
     }
 
     /// <summary>The page's (compressed) bytes, decrypted.</summary>
-    private async ValueTask<byte[]> ReadEncryptedPageAsync(PageHeader ph) {
-        byte[] module = await _inputStream.ReadBytesExactlyAsync(ph.CompressedPageSize);
+    private async ValueTask<byte[]> ReadEncryptedPageAsync(PageHeader ph, CancellationToken cancellationToken) {
+        byte[] module = await _inputStream.ReadBytesExactlyAsync(ph.CompressedPageSize, cancellationToken);
         return _decryptor!.Page(module, _pageIsDictionary, _dataPageOrdinal);
     }
 
@@ -130,7 +130,7 @@ class DataColumnReader {
             throw new InvalidOperationException("dictionary already read");
 
         //Dictionary page format: the entries in the dictionary - in dictionary order - using the plain encoding.
-        using IMemoryOwner<byte> bytes = await ReadPageDataAsync(ph);
+        using IMemoryOwner<byte> bytes = await ReadPageDataAsync(ph, cancellationToken);
 
         // Dictionary should not contain null values
         Span<T> dictionary = rc.AllocateDictionary(ph.DictionaryPageHeader!.NumValues);
@@ -151,7 +151,7 @@ class DataColumnReader {
             .Min();
 
     private async ValueTask ReadDataPageV1Async<T>(PageHeader ph, ReadingColumn<T> rc, CancellationToken cancellationToken) where T : struct {
-        using IMemoryOwner<byte> bytes = await ReadPageDataAsync(ph);
+        using IMemoryOwner<byte> bytes = await ReadPageDataAsync(ph, cancellationToken);
 
         if(ph.DataPageHeader == null) {
             throw new ParquetException($"column '{_dataField.Path}' is missing data page header, file is corrupt");
@@ -197,7 +197,7 @@ class DataColumnReader {
 
         MemoryOwner<byte> pageMemory;
         if(_decryptor != null) {
-            byte[] page = await ReadEncryptedPageAsync(ph);
+            byte[] page = await ReadEncryptedPageAsync(ph, cancellationToken);
             pageMemory = MemoryOwner<byte>.Allocate(page.Length);
             page.CopyTo(pageMemory.Span);
         } else {
@@ -242,7 +242,7 @@ class DataColumnReader {
         using IMemoryOwner<byte> decompressedDataMemory = await Compressor.Instance.Decompress(
             _compressionMethod,
             pageMemory.Memory.Sub(dataUsed, pageMemory.Length - dataUsed),
-            decompressedSize);
+            decompressedSize, cancellationToken);
 
         ReadColumn(decompressedDataMemory.Memory.Span,
             ph.DataPageHeaderV2.Encoding,
