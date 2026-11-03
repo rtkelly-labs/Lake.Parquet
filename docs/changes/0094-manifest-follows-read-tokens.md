@@ -16,7 +16,8 @@ unchanged and still unreachable: `_footer` is null on the method's only non-appe
 `eng/lake/strip-members.json` is refreshed (`f978cff0f2fa07fa` to `d129bba9f1779cbb`).
 
 This is its own change rather than part of `lake(0093)` because a code change's branch is built on upstream, which
-has no manifest.
+has no manifest. When the stack is regrouped with bug fixes below the late strips, it folds into the change
+that strips `PrepareFileAsync`'s branch.
 
 ## Evaluation
 
