@@ -2,7 +2,7 @@
 title: "Reading a file passes the caller's token to every asynchronous read"
 kind: code
 status: fork-only
-depends_on: [0011, 0023, 0024, 0035, 0057, 0058, 0086]
+depends_on: [0011, 0023, 0024, 0035, 0057, 0058]
 evidence: failing-test
 ---
 
@@ -37,8 +37,8 @@ evidence: failing-test
   Only tokens change. Page headers, and a bloom filter's header when the file gives no `bloom_filter_length` or is
   encrypted, are still read synchronously through the Thrift reader, as upstream reads every page header.
 
-  `ParquetWriter.PrepareFileAsync` holds a stripped branch (`else:_footer == null`, `eng/lake/strip-members.json`).
-  Its hash is refreshed because the method's append branch now passes the token; the stripped branch is unchanged.
+  `ParquetWriter.PrepareFileAsync` holds a stripped branch (`else:_footer == null`), whose hash covers the whole
+  method; `lake(0094)` refreshes it, since a code change's branch is built on upstream, which has no manifest.
 
 ## Evaluation
 

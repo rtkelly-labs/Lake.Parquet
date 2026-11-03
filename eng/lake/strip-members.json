@@ -278,6 +278,6 @@
   {"file": "src/Parquet/Encodings/SchemaEncoder.cs", "type": "SchemaEncoder", "member": "GetSystemType", "parameters": "SchemaElement, ParquetOptions", "sha256": "f97aa6551dd301cf", "branch": "se.Type == null"},
   {"file": "src/Parquet/File/DataColumnWriter.cs", "type": "ColumnMetrics", "member": "GetUsedEncodings", "parameters": "", "sha256": "8b631a48578be07b", "branch": "page.DataPageHeaderV2 != null"},
   {"file": "src/Parquet/File/ThriftFooter.cs", "type": "ReferenceEqualityComparer", "member": "Default", "parameters": "", "sha256": "232cc60fe3615cf5"},
-  {"file": "src/Parquet/ParquetWriter.cs", "type": "ParquetWriter", "member": "PrepareFileAsync", "parameters": "bool, CancellationToken", "sha256": "d129bba9f1779cbb", "branch": "else:_footer == null"},
+  {"file": "src/Parquet/ParquetWriter.cs", "type": "ParquetWriter", "member": "PrepareFileAsync", "parameters": "bool, CancellationToken", "sha256": "f978cff0f2fa07fa", "branch": "else:_footer == null"},
   {"file": "src/Parquet/File/ThriftFooter.cs", "type": "ThriftFooter", "member": "CreateModelSchema", "parameters": "FieldPath?, IList<Field>, int, int, ParquetOptions", "sha256": "b2bec81b203c9738", "branch": "else:se.Path != null"}
 ]
