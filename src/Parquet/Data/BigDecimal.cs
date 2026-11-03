@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using Parquet.Meta;
@@ -223,7 +224,7 @@ public struct BigDecimal {
     public override string ToString() {
         // When scale is zero, this is a plain integer value.
         if(Scale == 0)
-            return UnscaledValue.ToString();
+            return UnscaledValue.ToString(CultureInfo.InvariantCulture);
 
         // Use absolute value for splitting into integer and fractional parts to avoid
         // negative remainders, which would otherwise break zero-padding logic.
@@ -232,7 +233,7 @@ public struct BigDecimal {
         BigInteger absUnscaled = BigInteger.Abs(UnscaledValue);
 
         BigInteger ipAbs = BigInteger.DivRem(absUnscaled, scaleMultiplier, out BigInteger fpAbs);
-        string fpStr = fpAbs.ToString().PadLeft(Scale, '0');
+        string fpStr = fpAbs.ToString(CultureInfo.InvariantCulture).PadLeft(Scale, '0');
 
         string result = $"{ipAbs}.{fpStr}";
 
