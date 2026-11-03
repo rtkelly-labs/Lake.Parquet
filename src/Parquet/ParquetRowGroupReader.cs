@@ -400,7 +400,7 @@ public class ParquetRowGroupReader : IDisposable {
         ColumnChunk cc = GetMetadata(field) ?? throw new ParquetException($"'{field.Path}' does not exist in this file");
         if(cc.ColumnIndexOffset is not long offset || cc.ColumnIndexLength is not int length)
             return null;
-        using var ms = new MemoryStream(await ReadIndexModuleAsync(cc, offset, length, Encryption.ModuleType.ColumnIndex));
+        using var ms = new MemoryStream(await ReadIndexModuleAsync(cc, offset, length, Encryption.ModuleType.ColumnIndex, cancellationToken));
         return ColumnIndex.Read(new ThriftCompactProtocolReader(ms));
     }
 
@@ -412,7 +412,7 @@ public class ParquetRowGroupReader : IDisposable {
         ColumnChunk cc = GetMetadata(field) ?? throw new ParquetException($"'{field.Path}' does not exist in this file");
         if(cc.OffsetIndexOffset is not long offset || cc.OffsetIndexLength is not int length)
             return null;
-        using var ms = new MemoryStream(await ReadIndexModuleAsync(cc, offset, length, Encryption.ModuleType.OffsetIndex));
+        using var ms = new MemoryStream(await ReadIndexModuleAsync(cc, offset, length, Encryption.ModuleType.OffsetIndex, cancellationToken));
         return OffsetIndex.Read(new ThriftCompactProtocolReader(ms));
     }
 
@@ -434,7 +434,7 @@ public class ParquetRowGroupReader : IDisposable {
             bitset = decryptor.Module(_stream, Encryption.ModuleType.BloomFilterBitset);
         } else if(cc.MetaData.BloomFilterLength is int length) {
             // header and bitset together (bloom_filter_length, which newer writers set)
-            using var ms = new MemoryStream(await _stream.ReadBytesExactlyAsync(length));
+            using var ms = new MemoryStream(await _stream.ReadBytesExactlyAsync(length, cancellationToken));
             header = BloomFilterHeader.Read(new ThriftCompactProtocolReader(ms));
             bitset = new byte[header.NumBytes < 0 || header.NumBytes > length ? throw new ParquetException($"bloom filter of '{field.Path}' claims {header.NumBytes} bytes in {length}") : header.NumBytes];
             ms.ReadExactly(bitset);
@@ -442,7 +442,7 @@ public class ParquetRowGroupReader : IDisposable {
             header = BloomFilterHeader.Read(new ThriftCompactProtocolReader(_stream));
             bitset = header.NumBytes < 0 || header.NumBytes > _stream.Length - _stream.Position
                 ? throw new ParquetException($"bloom filter of '{field.Path}' claims {header.NumBytes} bytes")
-                : await _stream.ReadBytesExactlyAsync(header.NumBytes);
+                : await _stream.ReadBytesExactlyAsync(header.NumBytes, cancellationToken);
         }
         if(header.Algorithm.BLOCK == null || header.Hash.XXHASH == null || header.Compression.UNCOMPRESSED == null)
             throw new NotSupportedException($"bloom filter of '{field.Path}': only split block filters hashed with xxHash64, uncompressed, are defined");
@@ -451,11 +451,12 @@ public class ParquetRowGroupReader : IDisposable {
         return new BloomFilter(bitset);
     }
 
-    private async Task<byte[]> ReadIndexModuleAsync(ColumnChunk cc, long offset, int length, Encryption.ModuleType type) {
+    private async Task<byte[]> ReadIndexModuleAsync(ColumnChunk cc, long offset, int length, Encryption.ModuleType type,
+        CancellationToken cancellationToken) {
         if(offset < 0 || length <= 0 || offset > _stream.Length - length)
             throw new ParquetException($"{type} of '{string.Join(".", cc.MetaData?.PathInSchema ?? [])}' lies outside the file (offset {offset}, length {length})");
         _stream.Seek(offset, SeekOrigin.Begin);
-        byte[] data = await _stream.ReadBytesExactlyAsync(length);
+        byte[] data = await _stream.ReadBytesExactlyAsync(length, cancellationToken);
         Encryption.ColumnDecryptor? decryptor = _decryptor?.ForColumn(cc, _ordinal, _rowGroup.Columns.IndexOf(cc));
         if(decryptor == null)
             return data;
