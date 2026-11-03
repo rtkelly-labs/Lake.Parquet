@@ -242,7 +242,7 @@ class DataColumnReader {
         using IMemoryOwner<byte> decompressedDataMemory = await Compressor.Instance.Decompress(
             _compressionMethod,
             pageMemory.Memory.Sub(dataUsed, pageMemory.Length - dataUsed),
-            decompressedSize);
+            decompressedSize, cancellationToken);
 
         ReadColumn(decompressedDataMemory.Memory.Span,
             ph.DataPageHeaderV2.Encoding,

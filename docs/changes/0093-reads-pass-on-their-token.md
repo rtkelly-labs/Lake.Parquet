@@ -25,17 +25,20 @@ evidence: failing-test
   - `StreamExtensions.ReadBytesExactlyAsync` and `ReadInt32Async` take an optional `CancellationToken` and pass it
     to `ReadExactlyAsync` (or `ReadAsync`, before .NET 7).
   - `ICompressor.Decompress` and `DefaultCompressor.Decompress` take an optional `CancellationToken`. Each private
-    `*Decompress` method, and `ReadRestAsync`, take it and pass it to their reads of the source (`CopyToAsync`,
-    `ReadExactlyAsync`, and Brotli's `ReadAsync`).
+    `*Decompress` method, and `ReadRestAsync`, take it and pass it to their reads (`CopyToAsync`, `ReadExactlyAsync`,
+    and Brotli's `ReadAsync`).
   - `ParquetActor.ValidateFileAsync` and `GoBeforeFooterAsync` take an optional `CancellationToken`. `ParquetReader`,
     `ParquetWriter` (append) and `ReadMetadataAsync` pass theirs.
   - `DataColumnReader.ReadPageDataAsync` and `ReadEncryptedPageAsync` take the column read's token, and pass it on.
+    A V2 data page, read from the input with the token already, passes it to `Decompress` too.
   - `ParquetRowGroupReader.ReadIndexModuleAsync` takes the token. The three index and filter readers pass theirs to
     it and to `ReadBytesExactlyAsync`.
 
   Only tokens change. Page headers, and a bloom filter's header when the file gives no `bloom_filter_length` or is
-  encrypted, are still read synchronously through the Thrift reader, as upstream reads every page header. A V2 data
-  page is read from the input with the token already, and decompressed from memory.
+  encrypted, are still read synchronously through the Thrift reader, as upstream reads every page header.
+
+  `ParquetWriter.PrepareFileAsync` holds a stripped branch (`else:_footer == null`, `eng/lake/strip-members.json`).
+  Its hash is refreshed because the method's append branch now passes the token; the stripped branch is unchanged.
 
 ## Evaluation
 

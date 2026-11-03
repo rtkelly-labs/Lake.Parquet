@@ -108,7 +108,7 @@ class DefaultCompressor : ICompressor {
         ArraySegment<byte> segment = compressed.DangerousGetArray();
         using var ms = new MemoryStream(segment.Array!, segment.Offset, segment.Count, writable: false);
         using(var gzip = new GZipStream(ms, CompressionMode.Decompress, leaveOpen: true)) {
-            copied = await gzip.CopyToAsync(owner.Memory);
+            copied = await gzip.CopyToAsync(owner.Memory, cancellationToken);
         }
         if(copied < destinationLength) {
             // IMPORTANT: .Slice() transfers ownership, so owner does not need to be disposed
