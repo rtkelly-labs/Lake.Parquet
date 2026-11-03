@@ -2,6 +2,7 @@
 using System.Buffers;
 using System.IO;
 using System.IO.Compression;
+using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.HighPerformance.Buffers;
 using K4os.Compression.LZ4;
@@ -28,7 +29,8 @@ interface ICompressor {
     /// The returned memory owner contains the decompressed bytes. The source stream is read but not owned or disposed
     /// by this method.
     /// </summary>
-    ValueTask<IMemoryOwner<byte>> Decompress(CompressionMethod method, Stream source, int destinationLength);
+    ValueTask<IMemoryOwner<byte>> Decompress(CompressionMethod method, Stream source, int destinationLength,
+        CancellationToken cancellationToken = default);
 }
 
 class DefaultCompressor : ICompressor {
@@ -42,9 +44,9 @@ class DefaultCompressor : ICompressor {
         return r;
     }
 
-    private async ValueTask<IMemoryOwner<byte>> NoneDecompress(Stream source, int destinationLength) {
+    private async ValueTask<IMemoryOwner<byte>> NoneDecompress(Stream source, int destinationLength, CancellationToken cancellationToken) {
         var r = MemoryOwner<byte>.Allocate(destinationLength);
-        await source.CopyToAsync(r.Memory);
+        await source.CopyToAsync(r.Memory, cancellationToken);
         return r;
 
     }
@@ -59,8 +61,8 @@ class DefaultCompressor : ICompressor {
         return owner.Slice(0, written);
     }
 
-    private async ValueTask<IMemoryOwner<byte>> SnappyDecompress(Stream source) {
-        using MemoryOwner<byte> compressed = await ReadRestAsync(source);
+    private async ValueTask<IMemoryOwner<byte>> SnappyDecompress(Stream source, CancellationToken cancellationToken) {
+        using MemoryOwner<byte> compressed = await ReadRestAsync(source, cancellationToken);
         var owner = MemoryOwner<byte>.Allocate(Snappy.GetUncompressedLength(compressed.Span));
         int written = Snappy.Decompress(compressed.Span, owner.Span);
         return written == owner.Length ? owner : owner.Slice(0, written);
@@ -70,10 +72,10 @@ class DefaultCompressor : ICompressor {
     /// The rest of a page's stream, in rented memory. Reading it with <c>ToByteArray</c> grew a MemoryStream and then
     /// copied it out: about three times the page in garbage, for every page of every Snappy (the default) column read.
     /// </summary>
-    private static async ValueTask<MemoryOwner<byte>> ReadRestAsync(Stream source) {
+    private static async ValueTask<MemoryOwner<byte>> ReadRestAsync(Stream source, CancellationToken cancellationToken) {
         MemoryOwner<byte> owner = MemoryOwner<byte>.Allocate((int)(source.Length - source.Position));
         try {
-            await source.ReadExactlyAsync(owner.Memory);
+            await source.ReadExactlyAsync(owner.Memory, cancellationToken);
         } catch {
             owner.Dispose();
             throw;
@@ -99,10 +101,10 @@ class DefaultCompressor : ICompressor {
         return owner;
     }
 
-    private async ValueTask<IMemoryOwner<byte>> GzipDecompress(Stream source, int destinationLength) {
+    private async ValueTask<IMemoryOwner<byte>> GzipDecompress(Stream source, int destinationLength, CancellationToken cancellationToken) {
         var owner = MemoryOwner<byte>.Allocate(destinationLength);
         int copied = 0;
-        using MemoryOwner<byte> compressed = await ReadRestAsync(source);
+        using MemoryOwner<byte> compressed = await ReadRestAsync(source, cancellationToken);
         ArraySegment<byte> segment = compressed.DangerousGetArray();
         using var ms = new MemoryStream(segment.Array!, segment.Offset, segment.Count, writable: false);
         using(var gzip = new GZipStream(ms, CompressionMode.Decompress, leaveOpen: true)) {
@@ -140,7 +142,7 @@ class DefaultCompressor : ICompressor {
         return owner;
     }
 
-    private async ValueTask<IMemoryOwner<byte>> BrotliDecompress(Stream source, int destinationLength) {
+    private async ValueTask<IMemoryOwner<byte>> BrotliDecompress(Stream source, int destinationLength, CancellationToken cancellationToken) {
         var owner = MemoryOwner<byte>.Allocate(destinationLength);
         using var brotli = new BrotliStream(source, CompressionMode.Decompress, leaveOpen: true);
 
@@ -149,7 +151,7 @@ class DefaultCompressor : ICompressor {
             int totalRead = 0;
             while(totalRead < destinationLength) {
                 int toRead = Math.Min(buffer.Length, destinationLength - totalRead);
-                int read = await brotli.ReadAsync(buffer, 0, toRead);
+                int read = await brotli.ReadAsync(buffer, 0, toRead, cancellationToken);
                 if(read == 0)
                     break;
                 new ReadOnlySpan<byte>(buffer, 0, read).CopyTo(owner.Span.Slice(totalRead, read));
@@ -222,9 +224,9 @@ class DefaultCompressor : ICompressor {
     [ThreadStatic]
     private static ZstdSharp.Decompressor? _zstdDecompressor;
 
-    private async ValueTask<IMemoryOwner<byte>> ZstdDecompress(Stream source, int destinationLength) {
+    private async ValueTask<IMemoryOwner<byte>> ZstdDecompress(Stream source, int destinationLength, CancellationToken cancellationToken) {
         using MemoryOwner<byte> compressed = MemoryOwner<byte>.Allocate((int)(source.Length - source.Position));
-        await source.ReadExactlyAsync(compressed.Memory);
+        await source.ReadExactlyAsync(compressed.Memory, cancellationToken);
         // taken after the await: the continuation may run on another thread, whose decompressor this one must not share
         ZstdSharp.Decompressor decompressor = _zstdDecompressor ??= new ZstdSharp.Decompressor();
         // Do not trust destinationLength — some Parquet files report an incorrect UncompressedPageSize in their
@@ -263,8 +265,8 @@ class DefaultCompressor : ICompressor {
         return owner.Slice(0, compressedSize);
     }
 
-    private async ValueTask<IMemoryOwner<byte>> Lz4Decompress(Stream source, int destinationLength) {
-        using MemoryOwner<byte> compressed = await ReadRestAsync(source);
+    private async ValueTask<IMemoryOwner<byte>> Lz4Decompress(Stream source, int destinationLength, CancellationToken cancellationToken) {
+        using MemoryOwner<byte> compressed = await ReadRestAsync(source, cancellationToken);
         var owner = MemoryOwner<byte>.Allocate(destinationLength);
         LZ4Codec.Decode(compressed.Span, owner.Span);
         return owner;
@@ -295,24 +297,24 @@ class DefaultCompressor : ICompressor {
     }
 
     public async ValueTask<IMemoryOwner<byte>> Decompress(
-        CompressionMethod method, Stream source, int destinationLength) {
+        CompressionMethod method, Stream source, int destinationLength, CancellationToken cancellationToken = default) {
         switch(method) {
             case CompressionMethod.None:
-                return await NoneDecompress(source, destinationLength);
+                return await NoneDecompress(source, destinationLength, cancellationToken);
             case CompressionMethod.Snappy:
-                return await SnappyDecompress(source);
+                return await SnappyDecompress(source, cancellationToken);
             case CompressionMethod.Gzip:
-                return await GzipDecompress(source, destinationLength);
+                return await GzipDecompress(source, destinationLength, cancellationToken);
             case CompressionMethod.Lzo:
                 return await LzoDecompress(source, destinationLength);
             case CompressionMethod.Brotli:
-                return await BrotliDecompress(source, destinationLength);
+                return await BrotliDecompress(source, destinationLength, cancellationToken);
             case CompressionMethod.LZ4:
-                return await Lz4Decompress(source, destinationLength);
+                return await Lz4Decompress(source, destinationLength, cancellationToken);
             case CompressionMethod.Zstd:
-                return await ZstdDecompress(source, destinationLength);
+                return await ZstdDecompress(source, destinationLength, cancellationToken);
             case CompressionMethod.Lz4Raw:
-                return await Lz4Decompress(source, destinationLength);
+                return await Lz4Decompress(source, destinationLength, cancellationToken);
             default:
                 throw new NotSupportedException($"Compression method {method} is not supported.");
         }
