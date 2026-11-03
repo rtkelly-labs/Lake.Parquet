@@ -1,0 +1,19 @@
+# Analyzer rules that find bugs, raised to warnings in the Lake.Parquet build (Lake.Parquet.targets), where the project
+# treats warnings as errors. Each is a rule of the .NET SDK's own analyzers (MIT), off or a suggestion by default. Rules
+# that the SDK already raises (CA2013, CA2200, CA2247, CA2259 and the rest of its default warnings) are not repeated.
+# Record: docs/changes/0092-analyzer-bug-rules.md.
+is_global = true
+global_level = 100
+
+# Asynchronous code
+dotnet_diagnostic.CA1849.severity = warning   # a synchronous call that blocks, in an async method
+dotnet_diagnostic.CA2016.severity = warning   # a CancellationToken not passed on
+dotnet_diagnostic.CA2012.severity = warning   # a ValueTask awaited twice, or not consumed
+
+# Exceptions
+dotnet_diagnostic.CA2208.severity = warning   # an argument exception whose parameter name is not a parameter
+
+# Culture
+dotnet_diagnostic.CA1305.severity = warning   # formatting or parsing with the current culture
+dotnet_diagnostic.CA1309.severity = warning   # a string comparison that is not ordinal
+dotnet_diagnostic.CA1310.severity = warning   # a string comparison that uses the current culture

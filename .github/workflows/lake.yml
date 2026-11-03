@@ -331,6 +331,36 @@ jobs:
           grep -q "LakeCanary.cs.*error IL3050" "$RUNNER_TEMP/canary.log" || { cat "$RUNNER_TEMP/canary.log"; echo "::error::the canary build failed, but not with IL3050"; exit 1; }
           echo "the analyzers refused the uncalled canary: $(grep -oE 'error IL[0-9]+' "$RUNNER_TEMP/canary.log" | sort -u | tr '\n' ' ')"
 
+      # The bug rules (eng/lake/Lake.Parquet.globalconfig) fail the Lake build: one finding of each, or the config is
+      # not reaching the compiler (Lake.NET decisions.md, decision 12).
+      - name: The bug rules fail the build
+        if: runner.os == 'Linux'
+        run: |
+          set -uo pipefail
+          canary="$RUNNER_TEMP/bug-canary"
+          cp -r "$RUNNER_TEMP/lake" "$canary"
+          cat > "$canary/src/Parquet/LakeBugCanary.cs" <<'CS'
+          namespace Lake.Parquet;
+          internal static class LakeBugCanary {
+              internal static async System.Threading.Tasks.Task Copy(System.IO.Stream s, System.Threading.CancellationToken cancellationToken) {
+                  s.Flush();
+                  await s.CopyToAsync(s);
+                  throw new System.ArgumentOutOfRangeException("not a parameter");
+              }
+              internal static string Text(int i) => i.ToString() + string.Compare("a", "b");
+              internal static async System.Threading.Tasks.Task<int> Twice(System.IO.Stream s) { System.Threading.Tasks.ValueTask<int> read = s.ReadAsync(new byte[1]); await read; return await read; }
+          }
+          CS
+          targets="$GITHUB_WORKSPACE/eng/lake/Lake.Parquet.targets"
+          if dotnet build "$canary/src/Parquet/Parquet.csproj" -c Release -f net10.0 -p:CustomBeforeMicrosoftCommonTargets="$targets" > "$RUNNER_TEMP/bug-canary.log" 2>&1; then
+            echo "::error::the Lake build accepted code the bug rules refuse: Lake.Parquet.globalconfig is not on"
+            exit 1
+          fi
+          for rule in CA1849 CA2016 CA2012 CA2208 CA1305 CA1309 CA1310; do
+            grep -q "LakeBugCanary.cs.*error $rule" "$RUNNER_TEMP/bug-canary.log" || { cat "$RUNNER_TEMP/bug-canary.log"; echo "::error::the canary build did not fail with $rule"; exit 1; }
+          done
+          echo "the bug rules refused the canary: $(grep -oE 'LakeBugCanary.cs.*error CA[0-9]+' "$RUNNER_TEMP/bug-canary.log" | grep -oE 'CA[0-9]+$' | sort -u | tr '\n' ' ')"
+
   # The whole suite on the plain build, serializer included. The build job tests the renamed package, which
   # leaves the serializer and its tests out; this keeps every test that also covers other code (encryption,
   # the test-file corpus, legacy lists) running against the fork's code.
