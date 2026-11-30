@@ -35,11 +35,9 @@ The changes it carries fall into three groups:
   order, `List<T?>` losing nulls, `DATA_PAGE_V2` with repetition levels, and more.
 - **Performance**: Zstd decompression without double copies, and byte-array and text values decoded
   into one array per page (reads of string and UUID columns about twice as fast). Found by Lake.NET's
-  backend benchmark against ParquetSharp, and next by
+  backend benchmark against ParquetSharp and by
   [Parquet.SourceGenerator](https://github.com/rtkelly-labs/Parquet.SourceGenerator)'s cross-library
-  benchmarks, whose open items (exact decimals on .NET 11, a fast path for nullable columns without
-  nulls, page checksums, bounded allocations) are listed in its `UPSTREAM_DEPENDENCY_LIMITATIONS.md`
-  and come here as changes once they are made and measured.
+  benchmarks, whose open items come here as changes once they are made and measured.
 
 Each change is:
 
@@ -74,38 +72,7 @@ its notes name the upstream commit it is based on.
 
 ## How the history is kept
 
-`main` is a **rebased stack**, not a merge history:
-
-```text
-aloneguid/parquet-dotnet master   A - B - C - ... - U          upstream's commits, as upstream wrote them
-rtkelly-labs/parquet-dotnet main                      \- 0001 - 0002 - ... - 0025
-                                                         packaging   one commit per change
-```
-
-- **Upstream's history is preserved exactly.** Every upstream commit is in `main` with its own hash,
-  author and date; nothing upstream wrote is squashed or rewritten.
-- **The fork's own work is one commit per change, on top.** `lake(0001)` is the packaging, CI and docs;
-  each later `lake(NNNN)` commit is one change, with its record in `docs/changes/` in the same commit.
-  `git log upstream/master..master` is therefore the complete list of what Lake.Parquet adds.
-- **The stack is rebaselined deliberately.** Moving onto a newer upstream is a choice the maintainer
-  makes, because upstream's changes can break the changes on top: `lake-stack rebaseline` rebases the
-  stack, folds in fixups, checks it and runs the whole test suite locally, then stages it on a
-  `staging/<name>` branch (`staging/v0.1.1`) for CI to build as it builds `main`. Only once that
-  build is green does `--push` promote it to `main`. A change upstream has taken drops out of the stack by itself, and the report says so.
-  Nothing rebases on a schedule.
-- **Nothing is lost when `main` moves.** Before a rebaseline is published the previous head is tagged
-  `lake/stack/<date>-<sha>`, and every release is tagged `lake-v<version>`, so a pinned commit stays
-  reachable.
-
-Every change also exists as a branch `lake/change/NNNN-name`: upstream plus that change (and only
-the changes it depends on), rebuilt at every rebaseline. Its diff against upstream is exactly what an
-upstream pull request would contain.
-
-[Lake.NET's `docs/lake-parquet/maintaining.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/maintaining.md) is the guide to this structure: every ref and what
-moves it, how to rebaseline onto upstream, re-basing other branches onto a new stack with one command
-(the `rewire` command of [`eng/lake/Lake.Stack`](eng/lake/Lake.Stack), the C# tool that runs
-the whole process), and resolving a rebase that stops.
-[Lake.NET's `docs/lake-parquet/changes.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/changes.md) has the rules for changes and their records.
+`main` is upstream's history, unchanged, with one `lake(NNNN)` commit per change on top. [docs/lake-history.md](docs/lake-history.md) covers rebaselines and tags.
 
 ## How it is tested
 
@@ -116,48 +83,7 @@ each change alone on upstream. [Lake.NET's `docs/lake-parquet/testing.md`](https
 
 ## How Lake.Parquet is built
 
-The source keeps upstream's namespaces, project names and files: renaming them in the tree would
-make every upstream rebase conflict across hundreds of files. The rename happens in CI
-([`.github/workflows/lake.yml`](.github/workflows/lake.yml)), on a throwaway copy:
-
-1. [`eng/lake/RenameNamespace.cs`](eng/lake/RenameNamespace.cs) rewrites namespace declarations,
-   `using` directives and `global::` names from `Parquet` to `Lake.Parquet`, as syntax rather than
-   text, and fails if any survive.
-2. [`eng/lake/Lake.Parquet.targets`](eng/lake/Lake.Parquet.targets) is injected into the build
-   through MSBuild's `CustomBefore…` hooks. It sets the assembly name, package id, version and
-   metadata, and the package README, and leaves the serializer out (below), without editing
-   upstream's project file.
-3. [`eng/lake/VerifyLakeAssembly.cs`](eng/lake/VerifyLakeAssembly.cs) reads the built assemblies'
-   metadata and fails if any namespace is not under `Lake.Parquet`, if any serializer type is in
-   them, or if a serialization attribute is missing.
-4. Upstream's own test suite, with every change's tests, runs against the renamed build (less the
-   serializer's tests), and then the package is packed and its contents checked. The `suite` job runs
-   the whole suite, serializer included, on the plain build.
-
-### What Lake.Parquet leaves out
-
-Upstream's `ParquetSerializer` maps classes to columns at run time with reflection and compiled
-expression trees: `Serialization/ParquetSerializer.cs`, `Serialization/ParquetClrSchemaExtensions.cs`,
-`Serialization/Dremel/` and `Extensions/ExpressionExtensions.cs`, about 2,600 lines. Parquet.SourceGenerator
-does the same at compile time, and neither it nor Lake.NET calls the serializer, so the Lake build does
-not compile those files, nor `Utils/FileMerger.cs`, which only they and its own test used. They stay in
-the tree as upstream wrote them, so a rebaseline never conflicts on them. [`eng/lake/Strip/`](eng/lake/Strip/)
-holds the one method the rest of the library used from them. The attribute types in
-`Serialization/Attributes/` stay.
-
-Members that only that code used are left out too, by [`eng/lake/StripMembers.cs`](eng/lake/StripMembers.cs)
-on the CI copy before the rename: the untyped `ReadRawColumnDataBaseAsync` and the writer's
-`RawColumnData` overloads, `MapField.CreateSimpleDictionary`, and five CLR type helpers. Each is named in
-[`eng/lake/strip-members.json`](eng/lake/strip-members.json) with a hash of its syntax, so when upstream
-edits, renames or removes one the build fails and says which, rather than removing something new
-unseen (`dotnet run eng/lake/StripMembers.cs -- . eng/lake/strip-members.json --hashes` prints the
-current hashes).
-
-With those gone, the trimming and AOT analyzers (`-p:IsAotCompatible=true`) report 3 findings, where
-they reported 76: the CLR type helpers `DataField` uses when it is built from a type.
-`-p:LakeKeepSerializer=true` builds the package with the serializer, to compare.
-
-Upstream's `build.yml` stays as upstream wrote it. `lake-ci` is the fork's own required check.
+CI renames a throwaway copy to `Lake.Parquet`, leaves the serializer out and runs upstream's tests on it; the tree stays upstream's so rebases do not conflict. [docs/lake-build.md](docs/lake-build.md) has each step.
 
 ## Contributing
 

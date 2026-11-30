@@ -30,7 +30,8 @@ upstream file. It is the bottom commit of the stack, so every change is rebased 
 
 The fork needs to ship improvements under its own name without renaming upstream's code, which would
 make every rebase conflict, and to move onto newer upstreams, when the maintainer chooses, without
-rewriting upstream's history. See [`../vision.md`](../vision.md).
+rewriting upstream's history. See Lake.NET's
+[`docs/lake-parquet/vision.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/vision.md).
 
 ## Evaluation
 
