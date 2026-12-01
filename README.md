@@ -21,7 +21,7 @@ copyright, and it ships inside the `Lake.Parquet` package. The package's authors
 upstream first. Upstream's own documentation is in [`docs/README.md`](docs/README.md) and applies to
 Lake.Parquet unchanged apart from the namespace.
 
-## What the fork is for
+## What Lake.Parquet is for
 
 [Lake.NET](https://github.com/rtkelly-labs/Lake.NET) (Apache Iceberg and DuckLake for .NET) needs a
 fully managed Parquet library, and upstream Parquet.Net cannot yet write or read what Iceberg requires.
@@ -46,7 +46,7 @@ Each change is:
 - **Recorded** in [`docs/changes/`](docs/changes/), with whether it has gone upstream.
 - **Retired** once upstream has it or an equivalent, whoever raised it there.
 
-The aim is for the list to shrink, not grow. The fork's decisions and process are documented in Lake.NET, under
+The aim is for the list to shrink, not grow. Lake.Parquet's decisions and process are documented in Lake.NET, under
 [`docs/lake-parquet/`](https://github.com/rtkelly-labs/Lake.NET/tree/main/docs/lake-parquet), starting with its [decisions](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/decisions.md);
 this repository carries the code and one record per change. [Lake.NET's `docs/lake-parquet/vision.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/vision.md) has the reasoning
 and the boundaries.

@@ -7,13 +7,13 @@ top: `lake(0001)` (packaging, tooling) and one `lake(NNNN)` commit per change.
 
 ## Where decisions live
 
-**Every major decision about this fork is made in Lake.NET, not here.** Read these before changing anything beyond a
+**Every major decision about Lake.Parquet is made in Lake.NET, not here.** Read these before changing anything beyond a
 single change's code and record:
 
 | Question | Lake.NET page |
 |---|---|
 | What has been decided, and why; how changes are written | [docs/lake-parquet/decisions.md](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/decisions.md) |
-| Why the fork exists, what belongs in it | [docs/lake-parquet/vision.md](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/vision.md) |
+| Why Lake.Parquet exists, what belongs in it | [docs/lake-parquet/vision.md](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/vision.md) |
 | The stack's rules, the record format | [docs/lake-parquet/changes.md](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/changes.md) |
 | Refs, rebaselining, staging, history, recovering | [docs/lake-parquet/maintaining.md](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/maintaining.md) |
 | Test layers, verification, benchmarks, profiling | [docs/lake-parquet/testing.md](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/testing.md) |

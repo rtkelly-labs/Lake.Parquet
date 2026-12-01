@@ -14,7 +14,7 @@ commit (`658e1caf`, "LLM stance update") and never moves: a ruleset blocks updat
 
 - **Upstream's history is preserved exactly.** Every upstream commit is in `main` with its own hash,
   author and date; nothing upstream wrote is squashed or rewritten.
-- **The fork's own work is one commit per change, on top.** `lake(0001)` is the packaging, CI and docs;
+- **Lake.Parquet's own work is one commit per change, on top.** `lake(0001)` is the packaging, CI and docs;
   each later `lake(NNNN)` commit is one change, with its record in `docs/changes/` in the same commit.
   `git log original-master..main` is therefore the complete list of what Lake.Parquet adds.
 - **The stack is rebaselined deliberately.** With no newer upstream, a rebaseline rebuilds the stack on
