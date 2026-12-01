@@ -1,13 +1,13 @@
 # Lake.Parquet
 
-A fork of [Parquet.Net](https://github.com/aloneguid/parquet-dotnet), the fully managed Apache Parquet
-library by Ivan Gavryliuk ([@aloneguid](https://github.com/aloneguid)) and its contributors.
+Continues the code of Parquet.Net, the fully managed Apache Parquet library by Ivan Gavryliuk
+([@aloneguid](https://github.com/aloneguid)) and its contributors, whose repository has since been deleted.
 Lake.Parquet is upstream's code, plus a short list of improvements that were each evaluated against
 upstream and recorded, in the `Lake.Parquet` namespace. The MIT licence and upstream's copyright
 ship in this package unchanged.
 
 If you do not need one of the
-[recorded changes](https://github.com/rtkelly-labs/parquet-dotnet/tree/main/docs/changes), use
+[recorded changes](https://github.com/rtkelly-labs/Lake.Parquet/tree/main/docs/changes), use
 [Parquet.Net](https://www.nuget.org/packages/Parquet.Net), the original.
 
 ## Usage
@@ -32,10 +32,10 @@ compile time; to keep using `ParquetSerializer`, stay on Parquet.Net.
 The assembly is `Lake.Parquet.dll`, so it can be referenced alongside Parquet.Net.
 
 Upstream's documentation applies apart from the namespace:
-[Parquet.Net docs](https://github.com/aloneguid/parquet-dotnet/blob/master/docs/README.md).
+[Parquet.Net docs](https://github.com/rtkelly-labs/Lake.Parquet/blob/original-master/docs/README.md).
 
 ## Links
 
-- [Fork repository](https://github.com/rtkelly-labs/parquet-dotnet) and its [decisions and vision](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/decisions.md)
-- [Changes carried on top of upstream](https://github.com/rtkelly-labs/parquet-dotnet/tree/main/docs/changes)
-- [Upstream: aloneguid/parquet-dotnet](https://github.com/aloneguid/parquet-dotnet)
+- [Repository](https://github.com/rtkelly-labs/Lake.Parquet) and its [decisions and vision](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/decisions.md)
+- [Changes carried on top of upstream](https://github.com/rtkelly-labs/Lake.Parquet/tree/main/docs/changes)
+- [Upstream's last commit, frozen](https://github.com/rtkelly-labs/Lake.Parquet/tree/original-master)

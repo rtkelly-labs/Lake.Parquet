@@ -2,10 +2,11 @@
 
 # Lake.Parquet
 
-**Lake.Parquet is a fork of [Parquet.Net](https://github.com/aloneguid/parquet-dotnet)**, the fully
-managed Apache Parquet library by Ivan Gavryliuk ([@aloneguid](https://github.com/aloneguid)) and its
-contributors. Almost all of the code here is theirs. This fork is upstream's history, unchanged, with a
-short stack of recorded changes on top, rebaselined onto a newer upstream when the maintainer decides to. It publishes the result
+**Lake.Parquet continues the code of Parquet.Net**, the fully managed Apache Parquet library by Ivan
+Gavryliuk ([@aloneguid](https://github.com/aloneguid)) and its contributors. Almost all of the code here
+is theirs. Upstream's repository, aloneguid/parquet-dotnet, has been deleted; its last commit is kept
+here, unchanged, as the frozen branch [`original-master`](https://github.com/rtkelly-labs/Lake.Parquet/tree/original-master).
+`main` is that history with a short stack of recorded changes on top. It publishes the result
 to NuGet as [`Lake.Parquet`](https://www.nuget.org/packages/Lake.Parquet), in the `Lake.Parquet`
 namespace.
 
@@ -20,7 +21,7 @@ copyright, and it ships inside the `Lake.Parquet` package. The package's authors
 upstream first. Upstream's own documentation is in [`docs/README.md`](docs/README.md) and applies to
 Lake.Parquet unchanged apart from the namespace.
 
-## What the fork is for
+## What Lake.Parquet is for
 
 [Lake.NET](https://github.com/rtkelly-labs/Lake.NET) (Apache Iceberg and DuckLake for .NET) needs a
 fully managed Parquet library, and upstream Parquet.Net cannot yet write or read what Iceberg requires.
@@ -45,7 +46,7 @@ Each change is:
 - **Recorded** in [`docs/changes/`](docs/changes/), with whether it has gone upstream.
 - **Retired** once upstream has it or an equivalent, whoever raised it there.
 
-The aim is for the list to shrink, not grow. The fork's decisions and process are documented in Lake.NET, under
+The aim is for the list to shrink, not grow. Lake.Parquet's decisions and process are documented in Lake.NET, under
 [`docs/lake-parquet/`](https://github.com/rtkelly-labs/Lake.NET/tree/main/docs/lake-parquet), starting with its [decisions](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/decisions.md);
 this repository carries the code and one record per change. [Lake.NET's `docs/lake-parquet/vision.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/vision.md) has the reasoning
 and the boundaries.
@@ -91,11 +92,8 @@ CI renames a throwaway copy to `Lake.Parquet`, leaves the serializer out and run
   record `docs/changes/NNNN-name.md` ([format](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/changes.md)).
 - A fix to an existing change is a pull request titled `fixup! lake(NNNN): title`; the next rebaseline
   folds it into that change's commit.
-- Prefer upstream. If a change is useful to everyone, it belongs in Parquet.Net; the record links the
-  upstream issue or PR.
-- **Upstream does not accept AI-generated issues or pull requests**, and blocks accounts that send
-  them. Work on this fork can be AI-assisted (see [`AI_POLICY.md`](AI_POLICY.md)). Anything raised
-  upstream has to be written by a person.
+- There is no upstream repository to propose changes to any more. Work here can be AI-assisted (see
+  [`AI_POLICY.md`](AI_POLICY.md)).
 
 ---
 
