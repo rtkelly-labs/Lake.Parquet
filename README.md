@@ -2,10 +2,11 @@
 
 # Lake.Parquet
 
-**Lake.Parquet is a fork of [Parquet.Net](https://github.com/aloneguid/parquet-dotnet)**, the fully
-managed Apache Parquet library by Ivan Gavryliuk ([@aloneguid](https://github.com/aloneguid)) and its
-contributors. Almost all of the code here is theirs. This fork is upstream's history, unchanged, with a
-short stack of recorded changes on top, rebaselined onto a newer upstream when the maintainer decides to. It publishes the result
+**Lake.Parquet continues the code of Parquet.Net**, the fully managed Apache Parquet library by Ivan
+Gavryliuk ([@aloneguid](https://github.com/aloneguid)) and its contributors. Almost all of the code here
+is theirs. Upstream's repository, aloneguid/parquet-dotnet, has been deleted; its last commit is kept
+here, unchanged, as the frozen branch [`original-master`](https://github.com/rtkelly-labs/Lake.Parquet/tree/original-master).
+`main` is that history with a short stack of recorded changes on top. It publishes the result
 to NuGet as [`Lake.Parquet`](https://www.nuget.org/packages/Lake.Parquet), in the `Lake.Parquet`
 namespace.
 
@@ -91,11 +92,8 @@ CI renames a throwaway copy to `Lake.Parquet`, leaves the serializer out and run
   record `docs/changes/NNNN-name.md` ([format](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/changes.md)).
 - A fix to an existing change is a pull request titled `fixup! lake(NNNN): title`; the next rebaseline
   folds it into that change's commit.
-- Prefer upstream. If a change is useful to everyone, it belongs in Parquet.Net; the record links the
-  upstream issue or PR.
-- **Upstream does not accept AI-generated issues or pull requests**, and blocks accounts that send
-  them. Work on this fork can be AI-assisted (see [`AI_POLICY.md`](AI_POLICY.md)). Anything raised
-  upstream has to be written by a person.
+- There is no upstream repository to propose changes to any more. Work here can be AI-assisted (see
+  [`AI_POLICY.md`](AI_POLICY.md)).
 
 ---
 
