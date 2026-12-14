@@ -1,6 +1,6 @@
 # Release notes for Lake.Parquet (git-cliff): the changes a release carries on top of upstream, one line per
-# `lake(NNNN)` commit. Run over the stack only, from where it leaves upstream:
-#   npx git-cliff@2.14.2 --config cliff.toml "$(git merge-base HEAD upstream/master)..HEAD"
+# `lake(slug)` commit. Run over the stack only, from where it leaves upstream:
+#   npx git-cliff@2.14.2 --config cliff.toml "$(git merge-base HEAD origin/original-master)..HEAD"
 # lake.yml's publish job writes the release's notes with it.
 
 [changelog]
@@ -13,7 +13,7 @@ body = """
 {% endfor %}
 {% endfor %}\
 """
-footer = "Each change's record, with its evidence and upstream status, is docs/changes/NNNN-name.md."
+footer = "Each change's record, with its evidence and upstream status, is changes/<slug>.md."
 trim = true
 
 [git]
@@ -22,9 +22,9 @@ filter_unconventional = false
 sort_commits = "oldest"
 commit_preprocessors = []
 commit_parsers = [
-    # pending fixups are folded into their change at the next rebaseline
+    # pending fixups are folded into their change by oxbow fold
     { message = "^(fixup|squash|amend)! ", skip = true },
-    { message = "^lake\\(0001\\)", skip = true },
-    { message = "^lake\\((?P<n>\\d{4})\\): ", group = "Changes carried on top of upstream" },
-    { message = ".*", group = "Other commits (should not exist: see lake-stack check)" },
+    { message = "^lake\\(lake_parquet_packaging\\)", skip = true },
+    { message = "^lake\\((?P<slug>[a-z0-9_]+)\\): ", group = "Changes carried on top of upstream" },
+    { message = ".*", group = "Other commits (should not exist: see oxbow check)" },
 ]

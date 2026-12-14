@@ -23,7 +23,7 @@ public sealed class Case {
     public required IReadOnlyList<int> RowGroups { get; init; }
     public required CompressionMethod Compression { get; init; }
     public required bool WriteStatistics { get; init; }
-    /// <summary>Data pages of at most about this many values (lake(0043)), or one page per chunk.</summary>
+    /// <summary>Data pages of at most about this many values (lake(chunk_data_pages)), or one page per chunk.</summary>
     public required int? MaxDataPageValues { get; init; }
     public required IReadOnlyDictionary<string, EncodingHint> Hints { get; init; }
     public required CaseEncryption? Encryption { get; init; }

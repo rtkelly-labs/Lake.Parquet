@@ -1,5 +1,5 @@
 # Builds lake_unknown_footer_fields.parquet: a pyarrow 26 file whose footer (FileMetaData) carries, before its stop,
-# unknown fields of every Thrift compact type, as a writer on a newer parquet-format might add (lake(0067)).
+# unknown fields of every Thrift compact type, as a writer on a newer parquet-format might add (lake(thrift_unknown_fields)).
 # python3 make_unknown_fields.py
 import struct, pyarrow as pa, pyarrow.parquet as pq
 

@@ -9,7 +9,7 @@ short stack of recorded changes on top, rebaselined onto a newer upstream when t
 to NuGet as [`Lake.Parquet`](https://www.nuget.org/packages/Lake.Parquet), in the `Lake.Parquet`
 namespace.
 
-If you do not need one of the changes listed in [`docs/changes/`](docs/changes/), use
+If you do not need one of the changes listed in [`changes/`](changes/), use
 [Parquet.Net](https://www.nuget.org/packages/Parquet.Net). It is the original and the better-supported
 choice.
 
@@ -44,7 +44,7 @@ The changes it carries fall into three groups:
 Each change is:
 
 - **Evaluated against upstream**: tested or benchmarked against the same code without it.
-- **Recorded** in [`docs/changes/`](docs/changes/), with whether it has gone upstream.
+- **Recorded** in [`changes/`](changes/), with whether it has gone upstream.
 - **Retired** once upstream has it or an equivalent, whoever raised it there.
 
 The aim is for the list to shrink, not grow. The fork's decisions and process are documented in Lake.NET, under
@@ -84,34 +84,29 @@ rtkelly-labs/parquet-dotnet main                      \- 0001 - 0002 - ... - 002
 
 - **Upstream's history is preserved exactly.** Every upstream commit is in `main` with its own hash,
   author and date; nothing upstream wrote is squashed or rewritten.
-- **The fork's own work is one commit per change, on top.** `lake(0001)` is the packaging, CI and docs;
-  each later `lake(NNNN)` commit is one change, with its record in `docs/changes/` in the same commit.
-  `git log upstream/master..master` is therefore the complete list of what Lake.Parquet adds.
-- **The stack is rebaselined deliberately.** Moving onto a newer upstream is a choice the maintainer
-  makes, because upstream's changes can break the changes on top: `lake-stack rebaseline` rebases the
-  stack, folds in fixups, checks it and runs the whole test suite locally, then stages it on a
-  `staging/<name>` branch (`staging/v0.1.1`) for CI to build as it builds `main`. Only once that
-  build is green does `--push` promote it to `main`. A change upstream has taken drops out of the stack by itself, and the report says so.
-  Nothing rebases on a schedule.
-- **Nothing is lost when `main` moves.** Before a rebaseline is published the previous head is tagged
+- **The fork's own work is one commit per change, on top.** `lake(lake_parquet_packaging)` is the packaging, CI
+  and docs; each other `lake(<slug>)` commit is one change, with its record `changes/<slug>.md` in the same commit.
+  `git log origin/original-master..main` is therefore the complete list of what Lake.Parquet adds.
+- **The stack is kept by [Oxbow](https://github.com/rtkelly-labs/oxbow).** A change is named by a three-word slug,
+  and the stack's order is derived from what each record says it depends on. `oxbow check` proves the stack on
+  every push, `oxbow check-pr` every pull request, and `oxbow verify` each change alone. `oxbow fold` folds fixups
+  into their changes and `oxbow order` puts the changes in order; both keep the final tree identical, and a
+  rewritten stack is staged on a `staging/<name>` branch for CI to build before it replaces `main`.
+- **Upstream's repository is gone.** Its last commit is kept as the branch `original-master`, which the stack sits
+  on, so there is no newer upstream to move onto.
+- **Nothing is lost when `main` moves.** Before a rewritten stack is published the previous head is tagged
   `lake/stack/<date>-<sha>`, and every release is tagged `lake-v<version>`, so a pinned commit stays
-  reachable.
+  reachable. The `lake/change/*` and `lake/history/*` refs are the changes as they were published under their
+  old numbers.
 
-Every change also exists as a branch `lake/change/NNNN-name`: upstream plus that change (and only
-the changes it depends on), rebuilt at every rebaseline. Its diff against upstream is exactly what an
-upstream pull request would contain.
-
-[Lake.NET's `docs/lake-parquet/maintaining.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/maintaining.md) is the guide to this structure: every ref and what
-moves it, how to rebaseline onto upstream, re-basing other branches onto a new stack with one command
-(the `rewire` command of [`eng/lake/Lake.Stack`](eng/lake/Lake.Stack), the C# tool that runs
-the whole process), and resolving a rebase that stops.
+[Lake.NET's `docs/lake-parquet/maintaining.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/maintaining.md) is the guide to the refs.
 [Lake.NET's `docs/lake-parquet/changes.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/changes.md) has the rules for changes and their records.
 
 ## How it is tested
 
 Beyond upstream's suite and each change's own tests, a conformance harness generates random schemas, values and
 writer options and checks every file against parquet-cpp in both directions (what the library writes, and what
-parquet-cpp writes for the library to read), statistics and encryption included; and `lake-stack verify` proves
+parquet-cpp writes for the library to read), statistics and encryption included; and `oxbow verify` proves
 each change alone on upstream. [Lake.NET's `docs/lake-parquet/testing.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/testing.md) has every layer and how to run it.
 
 ## How Lake.Parquet is built
@@ -161,9 +156,9 @@ Upstream's `build.yml` stays as upstream wrote it. `lake-ci` is the fork's own r
 
 ## Contributing
 
-- A new change is a pull request whose squash commit is titled `lake(NNNN): title` and that adds its
-  record `docs/changes/NNNN-name.md` ([format](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/changes.md)).
-- A fix to an existing change is a pull request titled `fixup! lake(NNNN): title`; the next rebaseline
+- A new change is a pull request whose squash commit is titled `lake(three_word_slug): title` and that adds its
+  record `changes/three_word_slug.md` ([format](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/changes.md)).
+- A fix to an existing change is a pull request titled `fixup! lake(<slug>): title`; `oxbow fold`
   folds it into that change's commit.
 - Prefer upstream. If a change is useful to everyone, it belongs in Parquet.Net; the record links the
   upstream issue or PR.

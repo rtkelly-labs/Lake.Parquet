@@ -7,8 +7,8 @@ namespace Parquet.Test.Types;
 
 /// <summary>
 /// A decimal is written only if its column's DECIMAL(precision, scale) holds it exactly: a wider value would make a file
-/// that breaks its own schema (lake(0065)), and digits beyond the scale are refused unless
-/// ParquetOptions.RoundDecimalsToScale asks for upstream's truncation (lake(0072)).
+/// that breaks its own schema (lake(decimal_precision_enforced)), and digits beyond the scale are refused unless
+/// ParquetOptions.RoundDecimalsToScale asks for upstream's truncation (lake(decimal_scale_enforced)).
 /// </summary>
 public class DecimalWriteFitTest {
 
@@ -38,7 +38,7 @@ public class DecimalWriteFitTest {
     }
 
     [Theory]
-    [InlineData(9, 2, "1.239")]       // truncated to 1.23 before lake(0072)
+    [InlineData(9, 2, "1.239")]       // truncated to 1.23 before lake(decimal_scale_enforced)
     [InlineData(12, 2, "-0.001")]
     [InlineData(20, 2, "1.239")]
     [InlineData(38, 0, "0.5")]

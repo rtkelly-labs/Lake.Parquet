@@ -2,7 +2,7 @@
 
     <!--
       Lake.Parquet's conformance harness: seeded random schemas, values and writer options, each file
-      checked against independent oracles (docs/testing.md). It is the fork's own (lake(0026)) and
+      checked against independent oracles (Lake.NET docs/lake-parquet/testing.md). It is the fork's own (lake(bss_int16_columns)) and
       stays out of upstream's solution; it tests the library under upstream's namespace, so it runs
       on the plain build, not the renamed one.
     -->

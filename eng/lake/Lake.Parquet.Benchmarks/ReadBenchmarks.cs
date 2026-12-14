@@ -96,7 +96,7 @@ public class ReadBenchmarks {
     public Task Strings_Dictionary1000() => ReadStringsAsync(_dictionaryStrings);
 
     /// <summary>
-    /// Strings read as their stored UTF-8 bytes (a string field's physical type, <c>lake(0017)</c>): no char
+    /// Strings read as their stored UTF-8 bytes (a string field's physical type, <c>lake(physical_clr_values)</c>): no char
     /// decoding into an intermediate buffer, and the length limit is the byte length. Fork only: upstream rejects
     /// <c>ReadOnlyMemory&lt;byte&gt;</c> for string fields.
     /// </summary>

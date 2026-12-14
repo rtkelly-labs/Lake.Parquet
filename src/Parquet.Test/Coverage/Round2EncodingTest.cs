@@ -19,7 +19,7 @@ using Type = Parquet.Meta.Type;
 namespace Parquet.Test.Coverage;
 
 /// <summary>
-/// The second round of lines the suite did not run (lake(0081)): encoder and decoder refusals for types and physical
+/// The second round of lines the suite did not run (lake(coverage_tests_two)): encoder and decoder refusals for types and physical
 /// types that do not go together, data types' guards, and schemas read from footers other writers could produce.
 /// </summary>
 public class Round2EncodingTest {

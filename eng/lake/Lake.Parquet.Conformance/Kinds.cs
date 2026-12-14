@@ -212,7 +212,7 @@ public static class Kinds {
         Time<TimeOnly>("timeonly", TimeUnitPrecision.Nanos, t => new TimeOnly(t), v => v.Ticks),
         Time<TimeSpan>("timespan", TimeUnitPrecision.Millis, t => new TimeSpan(t), v => v.Ticks),
         Time<TimeSpan>("timespan", TimeUnitPrecision.Micros, t => new TimeSpan(t), v => v.Ticks),
-        // Physical values (lake(0017)): a TIMESTAMP(NANOS) column written and read as long nanoseconds.
+        // Physical values (lake(physical_clr_values)): a TIMESTAMP(NANOS) column written and read as long nanoseconds.
         new LeafKind<long> {
             Name = "timestamp_nanos(physical)", Order = Order.Signed,
             Declare = (n, nullable) => new DateTimeDataField(n, DateTimeFormat.Timestamp, isAdjustedToUTC: true, unit: DateTimeTimeUnit.Nanos, isNullable: nullable),

@@ -19,7 +19,7 @@ using Type = Parquet.Meta.Type;
 namespace Parquet.Test.Coverage;
 
 /// <summary>
-/// The third round of lines the suite did not run (lake(0085)): the AVX-512 boolean encoder (run with
+/// The third round of lines the suite did not run (lake(coverage_tests_three)): the AVX-512 boolean encoder (run with
 /// DOTNET_PreferredVectorBitWidth=512 on a CPU that has it), pages other writers may produce (RLE-encoded integers,
 /// delta-encoded decimals on BYTE_ARRAY), footers with schemas this library cannot build, and the remaining encoder,
 /// statistics and schema paths.

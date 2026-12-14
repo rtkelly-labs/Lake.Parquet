@@ -830,7 +830,7 @@ static class Api {
     }
 
     /// <summary>
-    /// Columns in optional structs and lists through the typed API (lake(0062)): values without nulls under an optional
+    /// Columns in optional structs and lists through the typed API (lake(nested_typed_columns)): values without nulls under an optional
     /// struct, a list of nullable ints with its repetition levels, and lists of strings and byte arrays with a null
     /// element and a missing list, null below the maximum definition level.
     /// </summary>
@@ -880,7 +880,7 @@ static class Api {
     }
 
     /// <summary>
-    /// A DECIMAL read as System.Decimal is exact or refused (lake(0061)): pyarrow's decimal128(38,9) values that fit read
+    /// A DECIMAL read as System.Decimal is exact or refused (lake(decimal_exact_read)): pyarrow's decimal128(38,9) values that fit read
     /// exactly, one beyond decimal is refused naming UseBigDecimal, and a 38-digit value is refused rather than rounded.
     /// </summary>
     static async Task DecimalExactOrRefusedAsync() {
@@ -917,7 +917,7 @@ static class Api {
     }
 
     /// <summary>
-    /// What a write refuses rather than changing (lake(0064), lake(0065)), and the default DECIMAL a bare
+    /// What a write refuses rather than changing (lake(timestamp_nanos_range), lake(decimal_precision_enforced)), and the default DECIMAL a bare
     /// DataField&lt;decimal&gt; writes: FIXED_LEN_BYTE_ARRAY(16), DECIMAL(38, 18).
     /// </summary>
     static async Task WriteRangesAsync() {
@@ -958,7 +958,7 @@ static class Api {
 
     /// <summary>
     /// A footer with fields the library does not know, of every Thrift compact type, nested structs, sets and maps
-    /// among them (lake(0067)), reads as pyarrow reads it: as a writer on a newer parquet-format would leave it.
+    /// among them (lake(thrift_unknown_fields)), reads as pyarrow reads it: as a writer on a newer parquet-format would leave it.
     /// </summary>
     static async Task UnknownFooterFieldsAsync() {
         try {
@@ -976,7 +976,7 @@ static class Api {
 
     /// <summary>
     /// Layouts the generator does not produce: a DECIMAL on BYTE_ARRAY (written by HVR, upstream's fixture), read as
-    /// decimal and as BigDecimal; chunks of nulls only, whose statistics have no bounds (lake(0069)), for integer, decimal, binary,
+    /// decimal and as BigDecimal; chunks of nulls only, whose statistics have no bounds (lake(null_chunk_bounds)), for integer, decimal, binary,
     /// BigDecimal and INTERVAL columns; and decimal columns longer than the encoder's buffer.
     /// </summary>
     static async Task RareLayoutsAsync() {
@@ -1027,7 +1027,7 @@ static class Api {
     }
 
     /// <summary>
-    /// NestedLayout (lake(0079)) on pyarrow's file of deep nesting: every leaf's levels give a layout whose levels are
+    /// NestedLayout (lake(nested_layout_levels)) on pyarrow's file of deep nesting: every leaf's levels give a layout whose levels are
     /// the file's again, and a list of lists of nullable ints assembles from offsets and packed values alone.
     /// </summary>
     static async Task NestedLayoutAsync() {

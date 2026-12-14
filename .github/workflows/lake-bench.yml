@@ -54,9 +54,7 @@ jobs:
       - name: Check out the upstream base
         run: |
           set -euo pipefail
-          git remote add upstream https://github.com/aloneguid/parquet-dotnet.git
-          git fetch --quiet upstream master
-          base=$(git merge-base HEAD upstream/master)
+          base=$(git merge-base HEAD origin/original-master)
           git worktree add --quiet --detach "$RUNNER_TEMP/upstream" "$base"
           echo "BASE=$base" >> "$GITHUB_ENV"
 

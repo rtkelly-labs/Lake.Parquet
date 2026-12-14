@@ -7,9 +7,11 @@ name: Lake.Parquet
 # This file is the fork's own; upstream's build.yml is left as upstream wrote it (so rebaselines never conflict on
 # it) but is disabled in the fork's Actions settings: the suite job below runs upstream's tests.
 # `lake-ci` is the required check. Unlike upstream's workflow it has no paths-ignore, so a PR that
-# only edits a change record still reports it. A rebaselined stack is pushed to staging/<name> and
-# built here first: `lake-stack rebaseline --push` publishes it to main only once lake-ci passed on
-# that exact commit (Lake.NET docs/lake-parquet/maintaining.md, "Rebaselining onto upstream"). Rebaselines never run here.
+# only edits a change record still reports it. A rewritten stack is pushed to staging/<name> and
+# built here first, and replaces main only once lake-ci passed on that exact commit.
+#
+# Upstream's repository is gone. Its last commit is the branch `original-master`, which is what the stack sits
+# on, and the stack is kept by Oxbow (rtkelly-labs/oxbow), checked out at OXBOW_REF and run from source.
 #
 # Actions are pinned to commit SHAs by hand: rig's pinning policy is not applied to forks, because
 # it would also rewrite upstream's workflow and conflict on every rebase.
@@ -30,7 +32,7 @@ on:
         default: ""
         type: string
       verify_changes:
-        description: "Verify every change alone (lake-stack verify), as on staging branches"
+        description: "Verify every change alone (oxbow verify), as on staging branches"
         required: false
         default: false
         type: boolean
@@ -54,11 +56,14 @@ concurrency:
 
 env:
   DOTNET_NOLOGO: true
+  # Oxbow, pinned to a commit. The repository is private for now, so OXBOW_TOKEN is a token that can read it.
+  OXBOW_REF: 6cf5512ec878e74f803e8c1d43c0e6cb8d600e7d
+  OXBOW: dotnet run --project .oxbow/src/Oxbow --configuration Release --
+  STACK: --upstream origin/original-master --prefix lake
   LAKE_TARGETS: ${{ github.workspace }}/eng/lake/Lake.Parquet.targets
 
 jobs:
-  # The stack's rules (Lake.NET docs/lake-parquet/changes.md), enforced by eng/lake/Lake.Stack after its own tests
-  # pass. A pull request is squash-merged, so its commits are not checked one by one: its title
+  # The stack's rules (Lake.NET docs/lake-parquet/changes.md), enforced by Oxbow. A pull request is squash-merged, so its commits are not checked one by one: its title
   # becomes the commit and must name the change.
   stack:
     name: stack
@@ -75,16 +80,16 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Fetch upstream
-        run: |
-          git remote add upstream https://github.com/aloneguid/parquet-dotnet.git
-          git fetch --quiet upstream master
-
-      - name: Test the stack tool
-        run: dotnet test eng/lake/Lake.Stack.Tests --configuration Release
+      - name: Checkout Oxbow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: rtkelly-labs/oxbow
+          ref: ${{ env.OXBOW_REF }}
+          token: ${{ secrets.OXBOW_TOKEN || github.token }}
+          path: .oxbow
 
       # Subjects and titles are commitlint's (commitlint.config.mjs); records and the stack's structure are
-      # lake-stack's.
+      # Oxbow's.
       - name: Lint the pull request title
         if: github.event_name == 'pull_request'
         env:
@@ -96,15 +101,15 @@ jobs:
         env:
           TITLE: ${{ github.event.pull_request.title }}
           BASE: ${{ github.event.pull_request.base.sha }}
-        run: dotnet run --project eng/lake/Lake.Stack --configuration Release -- check-pr --title "$TITLE" --base "$BASE"
+        run: $OXBOW check-pr --prefix lake --title "$TITLE" --base "$BASE"
 
       - name: Lint the stack's commit subjects
         if: github.event_name != 'pull_request'
-        run: npx --yes @commitlint/cli@21.2.3 --from "$(git merge-base HEAD upstream/master)" --to HEAD
+        run: npx --yes @commitlint/cli@21.2.3 --from "$(git merge-base HEAD origin/original-master)" --to HEAD
 
       - name: Check the stack
         if: github.event_name != 'pull_request'
-        run: dotnet run --project eng/lake/Lake.Stack --configuration Release -- check
+        run: $OXBOW check $STACK
 
   build:
     name: build
@@ -397,7 +402,7 @@ jobs:
           if-no-files-found: ignore
 
   # Each code change alone on upstream (Lake.NET docs/lake-parquet/testing.md, "Change verification"): on staging branches, so a
-  # rebaseline is promoted only when every change still proves itself on the new upstream, and on demand.
+  # rewritten stack replaces main only when every change still proves itself, and on demand.
   changes:
     name: changes
     if: startsWith(github.ref, 'refs/heads/staging/') || inputs.verify_changes
@@ -416,13 +421,19 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Checkout Oxbow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: rtkelly-labs/oxbow
+          ref: ${{ env.OXBOW_REF }}
+          token: ${{ secrets.OXBOW_TOKEN || github.token }}
+          path: .oxbow
+
       - name: List the code changes
         id: list
         run: |
           set -euo pipefail
-          git remote add upstream https://github.com/aloneguid/parquet-dotnet.git
-          git fetch --quiet upstream master
-          list=$(dotnet run --project eng/lake/Lake.Stack --configuration Release -- verify --list)
+          list=$($OXBOW verify $STACK --list)
           echo "list=$list" >> "$GITHUB_OUTPUT"
           echo "$list"
 
@@ -456,6 +467,15 @@ jobs:
       - name: Install Python dependencies
         run: pip install pyarrow pandas
 
+      - name: Checkout Oxbow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: rtkelly-labs/oxbow
+          ref: ${{ env.OXBOW_REF }}
+          token: ${{ secrets.OXBOW_TOKEN || github.token }}
+          path: .oxbow
+
+      # passes on upstream with what the change depends on, and fails without the change's code
       - name: Verify the change alone
         env:
           CHANGE: ${{ matrix.change }}
@@ -463,9 +483,8 @@ jobs:
           set -euo pipefail
           git config user.name "lake-ci"
           git config user.email "lake-ci@users.noreply.github.com"
-          git remote add upstream https://github.com/aloneguid/parquet-dotnet.git
-          git fetch --quiet upstream master
-          dotnet run --project eng/lake/Lake.Stack --configuration Release -- verify "$CHANGE"
+          $OXBOW verify $STACK --change "$CHANGE" --tests src/Parquet.Test -- \
+            dotnet test src/Parquet.Test/Parquet.Test.csproj --configuration Release
 
   # The single required check. Jobs that do not run for an event (verify outside staging) are skipped,
   # which counts as passing; anything that ran must have succeeded.
@@ -599,9 +618,7 @@ jobs:
 
       - name: Find the upstream commit
         run: |
-          git remote add upstream https://github.com/aloneguid/parquet-dotnet.git
-          git fetch --quiet upstream master
-          echo "UPSTREAM_SHA=$(git merge-base HEAD upstream/master)" >> "$GITHUB_ENV"
+          echo "UPSTREAM_SHA=$(git merge-base HEAD origin/original-master)" >> "$GITHUB_ENV"
 
       # the changes this release carries, one line each (cliff.toml)
       - name: Write the release notes

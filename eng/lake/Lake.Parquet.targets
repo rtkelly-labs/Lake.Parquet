@@ -18,7 +18,7 @@
         <RootNamespace>Lake.Parquet</RootNamespace>
         <Version>0.1.0</Version>
         <Authors>Ivan Gavryliuk (@aloneguid) and the Parquet.Net contributors, with changes by rtkelly-labs</Authors>
-        <Description>A fork of Parquet.Net (aloneguid/parquet-dotnet) that carries upstream plus only the improvements evaluated against it, in the Lake.Parquet namespace. Every change on top of upstream is recorded in docs/changes/.</Description>
+        <Description>A fork of Parquet.Net (aloneguid/parquet-dotnet) that carries upstream plus only the improvements evaluated against it, in the Lake.Parquet namespace. Every change on top of upstream is recorded in changes/.</Description>
         <PackageTags>apache parquet lake lakehouse dotnet c# parquet.net fork</PackageTags>
         <PackageProjectUrl>https://github.com/rtkelly-labs/parquet-dotnet</PackageProjectUrl>
         <RepositoryUrl>https://github.com/rtkelly-labs/parquet-dotnet</RepositoryUrl>
