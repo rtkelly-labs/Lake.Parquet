@@ -46,31 +46,34 @@ public class DeltaInt32BackedTypesTest : TestBase {
     /// <summary>
     /// DELTA_BINARY_PACKED INT32 values, decoded as the spec defines them: a header (block size, miniblocks per block,
     /// value count, zigzag first value), then blocks of a zigzag min delta, one bit width per miniblock and the
-    /// miniblocks' bit-packed (little-endian) deltas less the min delta; arithmetic wraps at 32 bits.
+    /// miniblocks' bit-packed (little-endian) deltas less the min delta; arithmetic wraps at 32 bits. The first value
+    /// and min deltas are zigzag varints of 32-bit integers, which parquet-cpp refuses to read past 32 bits.
     /// </summary>
     static int[] DecodeInt32(byte[] page) {
         int pos = 0;
-        ulong VarInt() {
+        uint VarInt() {
             ulong v = 0;
             for(int shift = 0; ; shift += 7) {
                 byte b = page[pos++];
                 v |= (ulong)(b & 0x7F) << shift;
-                if(b < 0x80)
-                    return v;
+                if(b < 0x80) {
+                    Assert.True(v <= uint.MaxValue, $"varint {v} is wider than 32 bits");
+                    return (uint)v;
+                }
             }
         }
-        long ZigZag() {
-            ulong v = VarInt();
-            return (long)(v >> 1) ^ -(long)(v & 1);
+        int ZigZag() {
+            uint v = VarInt();
+            return (int)(v >> 1) ^ -(int)(v & 1);
         }
 
         int blockSize = (int)VarInt();
         int miniblocks = (int)VarInt();
         int count = (int)VarInt();
         int perMiniblock = blockSize / miniblocks;
-        var values = new List<int> { unchecked((int)ZigZag()) };
+        var values = new List<int> { ZigZag() };
         while(values.Count < count) {
-            int minDelta = unchecked((int)ZigZag());
+            int minDelta = ZigZag();
             byte[] widths = page.AsSpan(pos, miniblocks).ToArray();
             pos += miniblocks;
             for(int m = 0; m < miniblocks && values.Count < count; m++) {
