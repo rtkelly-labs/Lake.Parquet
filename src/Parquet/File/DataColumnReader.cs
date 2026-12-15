@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -27,6 +29,9 @@ class DataColumnReader {
     private readonly ParquetOptions _options;
     private readonly DataColumnStatistics? _stats;
     private readonly CompressionMethod _compressionMethod;
+    private readonly Encryption.ColumnDecryptor? _decryptor;
+    private bool _pageIsDictionary;
+    private int _dataPageOrdinal;
     private static readonly RecyclableMemoryStreamManager _rmsMgr = new RecyclableMemoryStreamManager();
 
     internal DataColumnReader(
@@ -35,7 +40,9 @@ class DataColumnReader {
        ColumnChunk thriftColumnChunk,
        DataColumnStatistics? stats,
        ThriftFooter footer,
-       ParquetOptions? parquetOptions) {
+       ParquetOptions? parquetOptions,
+       Encryption.ColumnDecryptor? decryptor = null) {
+        _decryptor = decryptor;
         _dataField = dataField ?? throw new ArgumentNullException(nameof(dataField));
         _inputStream = inputStream ?? throw new ArgumentNullException(nameof(inputStream));
         _thriftColumnChunk = thriftColumnChunk ?? throw new ArgumentNullException(nameof(thriftColumnChunk));
@@ -66,13 +73,22 @@ class DataColumnReader {
         if(_stats?.NullCount != null)
             definedValuesCount -= (int)_stats.NullCount.Value;
 
+        // an empty chunk (a row group of no rows) may have no pages and no page offsets at all (parquet-cpp)
+        if(totalValuesInChunk == 0)
+            return;
+
         long fileOffset = GetFileOffset();
         long pageOffset = fileOffset;
+        // encrypted: a page header's AAD depends on whether it is the dictionary page's, which comes first when there is one
+        bool dictionaryFirst = _thriftColumnChunk.MetaData.DictionaryPageOffset is > 0;
 
         while(rc.ValuesRead < totalValuesInChunk) {
             // use absolute positioning on every page read, because in some edge cases page reader may not exhaust or over-read page data
             _inputStream.Seek(pageOffset, SeekOrigin.Begin);
-            PageHeader ph = PageHeader.Read(new ThriftCompactProtocolReader(_inputStream));
+            _pageIsDictionary = dictionaryFirst && pageOffset == fileOffset;
+            PageHeader ph = _decryptor == null
+                ? PageHeader.Read(new ThriftCompactProtocolReader(_inputStream))
+                : _decryptor.ReadHeader(_inputStream, _pageIsDictionary, _dataPageOrdinal);
             pageOffset = _inputStream.Position + ph.CompressedPageSize;
 
             switch(ph.Type) {
@@ -88,12 +104,24 @@ class DataColumnReader {
                 default:
                     throw new NotSupportedException($"can't read page type {ph.Type}");
             }
+            if(ph.Type != PageType.DICTIONARY_PAGE)
+                _dataPageOrdinal++;
         }
     }
 
     private async ValueTask<IMemoryOwner<byte>> ReadPageDataAsync(PageHeader ph) {
+        if(_decryptor != null) {
+            using var ms = new MemoryStream(await ReadEncryptedPageAsync(ph), false);
+            return await Compressor.Instance.Decompress(_compressionMethod, ms, ph.UncompressedPageSize);
+        }
         Stream src = _inputStream.Sub(_inputStream.Position, ph.CompressedPageSize);
         return await Compressor.Instance.Decompress(_compressionMethod, src, ph.UncompressedPageSize);
+    }
+
+    /// <summary>The page's (compressed) bytes, decrypted.</summary>
+    private async ValueTask<byte[]> ReadEncryptedPageAsync(PageHeader ph) {
+        byte[] module = await _inputStream.ReadBytesExactlyAsync(ph.CompressedPageSize);
+        return _decryptor!.Page(module, _pageIsDictionary, _dataPageOrdinal);
     }
 
     private async ValueTask ReadDictionaryPageAsync<T>(PageHeader ph, ReadingColumn<T> rc, CancellationToken cancellationToken) where T : struct {
@@ -167,50 +195,54 @@ class DataColumnReader {
             throw new ParquetException($"column '{_dataField.Path}' is missing data page header, file is corrupt");
         }
 
-        using var pageMemory = MemoryOwner<byte>.Allocate(ph.CompressedPageSize);
-        await using(Stream src = _inputStream.Sub(_inputStream.Position, ph.CompressedPageSize)) {
+        MemoryOwner<byte> pageMemory;
+        if(_decryptor != null) {
+            byte[] page = await ReadEncryptedPageAsync(ph);
+            pageMemory = MemoryOwner<byte>.Allocate(page.Length);
+            page.CopyTo(pageMemory.Span);
+        } else {
+            pageMemory = MemoryOwner<byte>.Allocate(ph.CompressedPageSize);
+            await using Stream src = _inputStream.Sub(_inputStream.Position, ph.CompressedPageSize);
             await src.CopyToAsync(pageMemory.Memory, cancellationToken);
         }
-        int dataUsed = 0;
+        using MemoryOwner<byte> pageMemoryOwner = pageMemory;
+        // v2 pages: repetition then definition levels (RLE, uncompressed, without a length prefix: the lengths are
+        // in the header), then the values, which alone are compressed
+        int repLength = ph.DataPageHeaderV2.RepetitionLevelsByteLength;
+        int defLength = ph.DataPageHeaderV2.DefinitionLevelsByteLength;
+        int dataUsed = repLength + defLength;
 
         if(_dataField.MaxRepetitionLevel > 0) {
-            int levelsRead = ReadLevels(pageMemory.Span,
+            int levelsRead = ReadLevels(pageMemory.Span.Slice(0, repLength),
                 _dataField.MaxRepetitionLevel, rc.RepetitionLevelsToReadInto,
-                ph.DataPageHeaderV2.NumValues, ph.DataPageHeaderV2.RepetitionLevelsByteLength, out int usedLength);
-            dataUsed += usedLength;
+                ph.DataPageHeaderV2.NumValues, repLength, out _);
             rc.MarkRepetitionLevels(levelsRead);
-
-            throw new NotImplementedException();
         }
 
+        int nulls = 0;
         if(_dataField.MaxDefinitionLevel > 0) {
             int levelsRead = ReadLevels(
-                pageMemory.Memory.Span.Slice(dataUsed), _dataField.MaxDefinitionLevel,
+                pageMemory.Span.Slice(repLength, defLength), _dataField.MaxDefinitionLevel,
                 rc.DefinitionLevelsToReadInto,
-                ph.DataPageHeaderV2.NumValues, ph.DataPageHeaderV2.DefinitionLevelsByteLength, out int usedLength);
-            dataUsed += usedLength;
-            rc.MarkDefinitionLevels(levelsRead, _dataField.MaxDefinitionLevel);
+                ph.DataPageHeaderV2.NumValues, defLength, out _);
+            nulls = rc.MarkDefinitionLevels(levelsRead, _dataField.MaxDefinitionLevel);
         }
 
-        int maxReadCount = ph.DataPageHeaderV2.NumValues - ph.DataPageHeaderV2.NumNulls;
+        // values present: NumNulls counts every level below the maximum (empty and null lists too)
+        int maxReadCount = ph.DataPageHeaderV2.NumValues - (_dataField.MaxDefinitionLevel > 0 ? nulls : ph.DataPageHeaderV2.NumNulls);
 
         if(ph.DataPageHeaderV2.IsCompressed == false || _thriftColumnChunk.MetaData!.Codec == CompressionCodec.UNCOMPRESSED) {
             ReadColumn(pageMemory.Span.Slice(dataUsed), ph.DataPageHeaderV2.Encoding, maxValues, maxReadCount, rc);
             return;
         }
 
-        int dataSize = ph.CompressedPageSize - ph.DataPageHeaderV2.RepetitionLevelsByteLength -
-                       ph.DataPageHeaderV2.DefinitionLevelsByteLength;
-
-        int decompressedSize = ph.UncompressedPageSize - ph.DataPageHeaderV2.RepetitionLevelsByteLength -
-                               ph.DataPageHeaderV2.DefinitionLevelsByteLength;
-
+        int decompressedSize = ph.UncompressedPageSize - repLength - defLength;
 
         // decompress into rented memory
         using IMemoryOwner<byte> decompressedDataMemory = await Compressor.Instance.Decompress(
             _compressionMethod,
             pageMemory.Memory.Sub(dataUsed, pageMemory.Length - dataUsed),
-            ph.UncompressedPageSize);
+            decompressedSize);
 
         ReadColumn(decompressedDataMemory.Memory.Span,
             ph.DataPageHeaderV2.Encoding,
@@ -258,10 +290,11 @@ class DataColumnReader {
                         // todo: we can optimise this by implementing boolean RLE decoder
                         Span<bool> dest = rc.ValuesToReadInto.AsSpan<T, bool>();
 
+                        // RLE booleans are one bit wide and, in data pages, prefixed with their length
                         int[] tmp = new int[dest.Length];
                         int read = RleBitpackedHybridEncoder.Decode(src,
-                            _schemaElement!.TypeLength ?? 0,
-                            src.Length, out int usedLength, tmp.AsSpan(), totalValuesInPage);
+                            1,
+                            null, out int usedLength, tmp.AsSpan(), totalValuesInPage);
 
                         // copy back to bool array
                         for(int i = 0; i < read; i++) {
@@ -277,6 +310,13 @@ class DataColumnReader {
                         rc.MarkValuesRead(read);
                     }
                 }
+                break;
+
+            case Encoding.DELTA_BINARY_PACKED when !DeltaBinaryPackedEncoder.IsSupported(typeof(T)):
+            case Encoding.BYTE_STREAM_SPLIT when !ByteStreamSplitEncoder.IsSupported(typeof(T)):
+            case Encoding.DELTA_LENGTH_BYTE_ARRAY or Encoding.DELTA_BYTE_ARRAY
+                when typeof(T) != typeof(ReadOnlyMemory<byte>) && typeof(T) != typeof(ReadOnlyMemory<char>):
+                ReadThroughPlain(src, encoding, totalValuesInPage, rc);
                 break;
 
             case Encoding.DELTA_BINARY_PACKED: {// 5
@@ -305,6 +345,73 @@ class DataColumnReader {
             case Encoding.BIT_PACKED:                // 4 (deprecated)
             default:
                 throw new ParquetException($"encoding {encoding} is not supported.");
+        }
+    }
+
+    /// <summary>
+    /// Columns whose CLR type is not the physical type (timestamps, dates, decimals, int8/uint8, UUID, fixed
+    /// bytes) under an encoding whose decoder only produces physical values: decodes the physical values,
+    /// lays them out as PLAIN, and lets the PLAIN decoder convert them as it does for PLAIN pages. Other
+    /// writers (parquet-mr's v2 writer, Arrow) use these encodings for such columns.
+    /// </summary>
+    private void ReadThroughPlain<T>(Span<byte> src, Encoding encoding, int count, ReadingColumn<T> rc) where T : struct {
+        byte[] plain = TranscodeToPlain(src, encoding, count);
+        ParquetPlainEncoder.Decode(rc.ValuesToReadInto, count, _schemaElement!, plain, out int read);
+        rc.MarkValuesRead(read);
+    }
+
+    private byte[] TranscodeToPlain(Span<byte> src, Encoding encoding, int count) {
+        switch(_schemaElement!.Type) {
+            case Meta.Type.INT32: {
+                    int[] values = new int[count];
+                    if(encoding == Encoding.DELTA_BINARY_PACKED) {
+                        DeltaBinaryPackedEncoder.Decode<int>(src, values, count, out _);
+                    } else {
+                        ByteStreamSplitEncoder.Decode<int>(src, values);
+                    }
+                    return MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
+                }
+            case Meta.Type.INT64: {
+                    long[] values = new long[count];
+                    if(encoding == Encoding.DELTA_BINARY_PACKED) {
+                        DeltaBinaryPackedEncoder.Decode<long>(src, values, count, out _);
+                    } else {
+                        ByteStreamSplitEncoder.Decode<long>(src, values);
+                    }
+                    return MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
+                }
+            case Meta.Type.FIXED_LEN_BYTE_ARRAY when encoding == Encoding.BYTE_STREAM_SPLIT: {
+                    // stream j holds byte j of every value
+                    int k = _schemaElement.TypeLength ?? throw new ParquetException($"{_dataField.Path} has no type length");
+                    byte[] plain = new byte[count * k];
+                    for(int i = 0; i < count; i++) {
+                        for(int j = 0; j < k; j++) {
+                            plain[(i * k) + j] = src[(j * count) + i];
+                        }
+                    }
+                    return plain;
+                }
+            case Meta.Type.FIXED_LEN_BYTE_ARRAY or Meta.Type.BYTE_ARRAY
+                when encoding is Encoding.DELTA_BYTE_ARRAY or Encoding.DELTA_LENGTH_BYTE_ARRAY: {
+                    var values = new ReadOnlyMemory<byte>[count];
+                    int read = encoding == Encoding.DELTA_BYTE_ARRAY
+                        ? DeltaByteArrayEncoder.Decode<ReadOnlyMemory<byte>>(src, values, count)
+                        : DeltaLengthByteArrayEncoder.Decode<ReadOnlyMemory<byte>>(src, values, count);
+                    // PLAIN: fixed-length values back to back; variable-length ones each after a 4-byte length
+                    bool fixedLength = _schemaElement.Type == Meta.Type.FIXED_LEN_BYTE_ARRAY;
+                    using var plain = new MemoryStream();
+                    Span<byte> length = stackalloc byte[sizeof(int)];
+                    for(int i = 0; i < read; i++) {
+                        if(!fixedLength) {
+                            BinaryPrimitives.WriteInt32LittleEndian(length, values[i].Length);
+                            plain.Write(length);
+                        }
+                        plain.Write(values[i].Span);
+                    }
+                    return plain.ToArray();
+                }
+            default:
+                throw new ParquetException($"encoding {encoding} is not supported for {_schemaElement.Type} column {_dataField.Path} ({_dataField.ClrType})");
         }
     }
 

@@ -13,6 +13,7 @@ namespace Parquet;
 /// </summary>
 public class ParquetActor {
     internal static readonly byte[] MagicBytes = Encoding.ASCII.GetBytes("PAR1");
+    internal static readonly byte[] EncryptedMagicBytes = Encoding.ASCII.GetBytes("PARE");
     private readonly Stream _fileStream;
 
     internal ParquetActor(Stream? fileStream) =>
@@ -28,22 +29,46 @@ public class ParquetActor {
     /// </summary>
     /// <returns></returns>
     /// <exception cref="IOException"></exception>
-    protected async Task ValidateFileAsync() {
-        _fileStream.Seek(0, SeekOrigin.Begin);
-        byte[] head = await _fileStream.ReadBytesExactlyAsync(4);
-
+    protected async Task ValidateFileAsync(bool checkHead = true) {
         _fileStream.Seek(-4, SeekOrigin.End);
         byte[] tail = await _fileStream.ReadBytesExactlyAsync(4);
 
-        if(!MagicBytes.SequenceEqual(head) || !MagicBytes.SequenceEqual(tail))
+        byte[] head = tail;     // the tail's magic says whether the footer is encrypted; the head must match it
+        if(checkHead) {
+            _fileStream.Seek(0, SeekOrigin.Begin);
+            head = await _fileStream.ReadBytesExactlyAsync(4);
+        }
+
+        bool plain = MagicBytes.SequenceEqual(head) && MagicBytes.SequenceEqual(tail);
+        bool encrypted = EncryptedMagicBytes.SequenceEqual(head) && EncryptedMagicBytes.SequenceEqual(tail);
+        if(!plain && !encrypted)
             throw new IOException($"not a parquet file, head: {head.ToHexString()}, tail: {tail.ToHexString()}");
+        HasEncryptedFooter = encrypted;
     }
 
-    internal async ValueTask<Parquet.Meta.FileMetaData> ReadMetadataAsync(CancellationToken cancellationToken = default) {
+    internal int LastFooterLength { get; private set; }
+
+    /// <summary>The file ends in "PARE": its footer is encrypted.</summary>
+    internal bool HasEncryptedFooter { get; private set; }
+
+    /// <summary>Decrypts the file's columns, when it has encrypted ones (set by <see cref="ReadMetadataAsync"/>).</summary>
+    internal Encryption.FileDecryptor? Decryptor { get; private set; }
+
+    internal async ValueTask<Parquet.Meta.FileMetaData> ReadMetadataAsync(CancellationToken cancellationToken = default,
+        Encryption.ParquetDecryptionOptions? decryption = null) {
         int footerLength = await GoBeforeFooterAsync();
+        LastFooterLength = footerLength;
         byte[] footerData = await _fileStream.ReadBytesExactlyAsync(footerLength);
+        if(HasEncryptedFooter) {
+            (Meta.FileMetaData meta, Encryption.FileDecryptor decryptor) = Encryption.FileDecryptor.ReadEncryptedFooter(footerData, decryption);
+            Decryptor = decryptor;
+            return meta;
+        }
         using var ms = new MemoryStream(footerData);
-        return Parquet.Meta.FileMetaData.Read(new Meta.Proto.ThriftCompactProtocolReader(ms));
+        Meta.FileMetaData result = Parquet.Meta.FileMetaData.Read(new Meta.Proto.ThriftCompactProtocolReader(ms));
+        if(result.EncryptionAlgorithm != null)
+            Decryptor = Encryption.FileDecryptor.ForPlaintextFooter(result, footerData, (int)ms.Position, decryption);
+        return result;
     }
 
     internal async ValueTask<int> GoBeforeFooterAsync() {

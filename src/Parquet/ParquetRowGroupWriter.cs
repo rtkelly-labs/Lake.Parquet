@@ -25,11 +25,17 @@ public class ParquetRowGroupWriter : IDisposable {
     private readonly RowGroup _thriftRowGroup;
     private readonly SchemaElement[] _thschema;
     private int _colIdx;
+    private readonly Encryption.FileEncryptor? _encryptor;
+    private readonly int _ordinal;
 
     internal ParquetRowGroupWriter(
        Stream stream,
        ThriftFooter footer,
-       ParquetOptions options) {
+       ParquetOptions options,
+       Encryption.FileEncryptor? encryptor = null,
+       int ordinal = 0) {
+        _encryptor = encryptor;
+        _ordinal = ordinal;
         _stream = stream ?? throw new ArgumentNullException(nameof(stream));
         _footer = footer ?? throw new ArgumentNullException(nameof(footer));
         _options = options;
@@ -45,6 +51,36 @@ public class ParquetRowGroupWriter : IDisposable {
     public RowGroup ThriftRowGroup => _thriftRowGroup;
 
     internal long? RowCount { get; private set; }
+
+    /// <summary>The schema, for checking that sibling nested leaves agree (Lake.NET decision 11).</summary>
+    internal ParquetSchema? Schema { get; init; }
+
+    // the first leaf written under each group ancestor, with its layout
+    private Dictionary<Field, (DataField Leaf, NestedLayout Layout)>? _nested;
+
+    /// <summary>
+    /// A nested leaf's levels must describe the same lists, maps and nulls as the leaves already written under the
+    /// ancestors it shares with them: a map's keys and values the same pairs, a struct's fields the same nulls. Nothing
+    /// else would catch a write that disagrees, and the file would be corrupt.
+    /// </summary>
+    private void CheckSiblings<T>(DataField field, WritingColumn<T> wc) where T : struct {
+        if(Schema == null || field.Path.Length < 2)
+            return;
+        NestedLayout layout = NestedLayout.FromLevels(Schema, field,
+            wc.HasDefinitionLevels ? wc.DefinitionLevels : default, wc.HasRepetitionLevels ? wc.RepetitionLevels : default, wc.NumValues);
+        _nested ??= new Dictionary<Field, (DataField, NestedLayout)>();
+        var checkedAgainst = new HashSet<DataField>();
+        foreach(Field group in layout.Groups) {
+            if(!_nested.TryGetValue(group, out (DataField Leaf, NestedLayout Layout) first)) {
+                _nested[group] = (field, layout);
+                continue;
+            }
+            if(!checkedAgainst.Add(first.Leaf))
+                continue;
+            if(layout.DisagreesWith(first.Layout) is string where)
+                throw new ParquetException($"column '{field.Path}' does not agree with '{first.Leaf.Path}' on {where}: their levels describe different rows");
+        }
+    }
 
     #region [ Helper methods ]
 
@@ -215,7 +251,8 @@ public class ParquetRowGroupWriter : IDisposable {
 
         FieldPath path = _footer.GetPath(tse);
 
-        var writer = new DataColumnWriter(_stream, _footer, tse, _options, customMetadata);
+        var writer = new DataColumnWriter(_stream, _footer, tse, _options, customMetadata,
+            _encryptor?.ForColumn(path.ToList(), _ordinal, _colIdx - 1));
 
         if(RowCount == null) {
             RowCount = wc.CalculateRowCount();
@@ -228,6 +265,8 @@ public class ParquetRowGroupWriter : IDisposable {
                     "All columns in a row group must have the same number of rows.");
             }
         }
+
+        CheckSiblings(field, wc);
 
         ColumnChunk chunk = await writer.WriteAsync(path, wc, cancellationToken);
         _thriftRowGroup.Columns.Add(chunk);

@@ -1,4 +1,5 @@
-﻿using System;
+﻿using System.Diagnostics.CodeAnalysis;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -73,12 +74,18 @@ static class SchemaEncoder {
         }
 
         // Rule 2. If the repeated field is a group with multiple fields, then its type is the element type and elements are required.
-        // todo: not implemented
-
         // Rule 3. If the repeated field is a group with one field and is named either "array" or uses
         // the "LIST"-annotated group's name with "_tuple" appended then the repeated type is the element
         // type and elements are required.
-        // todo: not implemented fully, only "array"
+        // The element is then a required struct: the repeated group itself (see TryBuildStruct).
+        if(midGroup.NumChildren > 1 || midGroup.Name == "array" || midGroup.Name == outerGroup.Name + "_tuple") {
+            field.Path = new FieldPath(outerGroup.Name);
+            field.SchemaElement = outerGroup;
+            field.GroupSchemaElement = midGroup;    // the list repeats at this group
+            index += 1; //only skip this element
+            ownedChildren = 1;  // next element (the repeated group) is list's item
+            return true;
+        }
 
         // Normal "modern" LIST:
         // as we are skipping elements set path hint
@@ -137,7 +144,8 @@ static class SchemaEncoder {
         index++;
         ownedChildren = container.NumChildren ?? 0; //make them owned to receive in .Assign()
         field = StructField.CreateWithNoElements(container.Name);
-        field.IsNullable = container.RepetitionType != FieldRepetitionType.REQUIRED;
+        // a repeated group here is a legacy list's element (rules 2 and 3 in TryBuildList), which is required
+        field.IsNullable = container.RepetitionType == FieldRepetitionType.OPTIONAL;
         field.SchemaElement = container;
         return true;
     }
@@ -161,6 +169,7 @@ static class SchemaEncoder {
         if(TryBuildDataField(se, options, out DataField? df)) {
             f = df;
             index++;
+            f!.FieldId = se.FieldId ?? -1;
             return f;
         }
 
@@ -172,12 +181,16 @@ static class SchemaEncoder {
             f = sf;
         }
 
+        // A group's field_id is on its outer element (the LIST/MAP-annotated group, or the struct group).
+        if(f != null)
+            f.FieldId = se.FieldId ?? -1;
         return f;
     }
 
     /// <summary>
     /// See https://github.com/apache/parquet-format/blob/master/LogicalTypes.md
     /// </summary>
+    [return: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)]
     private static SType? GetSystemType(SchemaElement se, ParquetOptions options) {
 
         // not set for non-leaf nodes (map, list etc.)
@@ -236,9 +249,10 @@ static class SchemaEncoder {
 
         // --- float16
 
-        if(se.LogicalType?.FLOAT16 != null) {
+        if(se.LogicalType?.FLOAT16 != null && se.Type == Type.FIXED_LEN_BYTE_ARRAY && se.TypeLength == 2) {
             return typeof(System.Half);
         }
+
 
         // --- temporal types
 
@@ -248,6 +262,10 @@ static class SchemaEncoder {
         }
 
         // time
+        if(options.TimeMapping != TimeMapping.Integer && (se.LogicalType?.TIME != null
+            || se.ConvertedType is ConvertedType.TIME_MILLIS or ConvertedType.TIME_MICROS)) {
+            return options.TimeMapping == TimeMapping.TimeOnly ? typeof(TimeOnly) : typeof(TimeSpan);
+        }
         if(se.LogicalType?.TIME != null) {
             TimeType timeType = se.LogicalType.TIME;
             if(timeType.Unit.MILLIS != null) {
@@ -339,7 +357,11 @@ static class SchemaEncoder {
                     throw new NotSupportedException($"unsupported time unit {time.Unit}");
                 }
 
-                df = new TimeDataField(se.Name, timeUnit) { IsAdjustedToUtc = time.IsAdjustedToUTC };
+                df = new TimeDataField(se.Name, timeUnit, systemType) { IsAdjustedToUtc = time.IsAdjustedToUTC };
+            } else if(se.ConvertedType is ConvertedType.TIME_MILLIS or ConvertedType.TIME_MICROS) {
+                // legacy TIME, without the logical type: adjusted to UTC, as the converted types define it
+                df = new TimeDataField(se.Name,
+                    se.ConvertedType == ConvertedType.TIME_MILLIS ? TimeUnitPrecision.Millis : TimeUnitPrecision.Micros, systemType);
             } else {
                 df = new DataField(se.Name, systemType);
             }
@@ -349,10 +371,12 @@ static class SchemaEncoder {
         df.IsNullable = isNullable;
         df.IsArray = isArray;
         df.SchemaElement = se;
+        if(se.Type == Type.FIXED_LEN_BYTE_ARRAY && systemType == typeof(byte[]))
+            df.FixedLength = se.TypeLength;
         return true;
     }
 
-    private static DataField GetDecimalDataField(SchemaElement se, SType clrType) =>
+    private static DataField GetDecimalDataField(SchemaElement se, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] SType clrType) =>
         new DecimalDataField(se.Name,
             se.Precision.GetValueOrDefault(ParquetOptions.DefaultPrecision),
             se.Scale.GetValueOrDefault(se.Precision is not null ? 0 : ParquetOptions.DefaultScale),
@@ -384,7 +408,8 @@ static class SchemaEncoder {
             ConvertedType = ConvertedType.LIST,
             LogicalType = new LogicalType { LIST = new ListType() },
             RepetitionType = listField.IsNullable ? FieldRepetitionType.OPTIONAL : FieldRepetitionType.REQUIRED,
-            NumChildren = 1  //field container below
+            NumChildren = 1,  //field container below
+            FieldId = listField.FieldId != -1 ? listField.FieldId : null
         };
         container.Add(root);
 
@@ -408,7 +433,8 @@ static class SchemaEncoder {
             ConvertedType = ConvertedType.MAP,
             LogicalType = new LogicalType { MAP = new MapType() },
             NumChildren = 1,
-            RepetitionType = FieldRepetitionType.OPTIONAL
+            RepetitionType = mapField.IsNullable ? FieldRepetitionType.OPTIONAL : FieldRepetitionType.REQUIRED,
+            FieldId = mapField.FieldId != -1 ? mapField.FieldId : null
         };
         container.Add(root);
 
@@ -436,8 +462,9 @@ static class SchemaEncoder {
     private static void Encode(StructField structField, SchemaElement parent, IList<SchemaElement> container, ParquetOptions options) {
         var tseStruct = new SchemaElement {
             Name = structField.Name,
-            RepetitionType = structField.IsNullable ? FieldRepetitionType.OPTIONAL : FieldRepetitionType.REQUIRED
+            RepetitionType = structField.IsNullable ? FieldRepetitionType.OPTIONAL : FieldRepetitionType.REQUIRED,
             // no logical or converted type annotations for structs
+            FieldId = structField.FieldId != -1 ? structField.FieldId : null
         };
         container.Add(tseStruct);
         parent.NumChildren = (parent.NumChildren ?? 0) + 1;
@@ -448,7 +475,12 @@ static class SchemaEncoder {
     }
 
     public static SchemaElement Encode(DataField field, ParquetOptions options) {
+        if(field is RawDataField raw)
+            return raw.ToSchemaElement();
         SType st = field.ClrType;
+        // a TIME column of TimeOnly or TimeSpan is stored as its unit's integer, annotated the same way
+        if(field is TimeDataField time && (st == typeof(TimeOnly) || st == typeof(TimeSpan)))
+            st = time.Precision == TimeUnitPrecision.Millis ? typeof(int) : typeof(long);
         var tse = new SchemaElement { Name = field.Name };
 
         if(field.FieldId != -1) {
@@ -521,6 +553,10 @@ static class SchemaEncoder {
             }
         } else if(st == typeof(float)) {                                                    // float
             tse.Type = Type.FLOAT;
+        } else if(st == typeof(System.Half)) {                                              // half
+            tse.Type = Type.FIXED_LEN_BYTE_ARRAY;
+            tse.TypeLength = 2;
+            tse.LogicalType = new LogicalType { FLOAT16 = new Float16Type() };
         } else if(st == typeof(double)) {                                                   // double
             tse.Type = Type.DOUBLE;
         } else if(st == typeof(BigInteger)) {                                               // BigInteger
@@ -567,7 +603,11 @@ static class SchemaEncoder {
             tse.Precision = precision;
             tse.Scale = scale;
         } else if(st == typeof(byte[]) || st == typeof(ReadOnlyMemory<byte>)) {           // byte[]
-            tse.Type = Type.BYTE_ARRAY;
+            if(field.FixedLength is int fixedLength) {
+                tse.Type = Type.FIXED_LEN_BYTE_ARRAY;
+                tse.TypeLength = fixedLength;
+            } else
+                tse.Type = Type.BYTE_ARRAY;
         } else if(st == typeof(DateTime)) {                                               // DateTime
             if(field is DateTimeDataField dfDateTime) {
                 switch(dfDateTime.DateTimeFormat) {

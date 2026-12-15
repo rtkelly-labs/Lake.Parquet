@@ -1,4 +1,5 @@
-﻿using System;
+﻿using System.Diagnostics.CodeAnalysis;
+using System;
 using System.Collections.Generic;
 using System.IO.Compression;
 using Parquet.Data;
@@ -40,6 +41,13 @@ public class ParquetOptions {
     public bool UseDateOnlyTypeForDates { get; set; } = false;
 
     /// <summary>
+    /// The CLR type TIME columns are read as: their unit's integer (the default, lossless), <see cref="TimeOnly"/> or
+    /// <see cref="TimeSpan"/>. To write a TIME column from either, declare it with a <see cref="TimeDataField"/> of that
+    /// type.
+    /// </summary>
+    public TimeMapping TimeMapping { get; set; } = TimeMapping.Integer;
+
+    /// <summary>
     /// Specifies hints to the writers about which encoding to use for specific columns. To get column path use
     /// <see cref="Field.Path"/> on <see cref="DataField"/>.
     /// </summary>
@@ -64,6 +72,15 @@ public class ParquetOptions {
     /// Default is 0 (disabled - full column scan, preserving pre-existing behavior).
     /// </summary>
     public int DictionaryEncodingSampleSize { get; set; } = 0;
+
+    /// <summary>
+    /// When set, the writer splits each column chunk into data pages of about this many values (levels, nulls
+    /// included): a page ends at the first row boundary at or after the limit, so a row is never split across
+    /// pages. Smaller pages bound the memory a reader and writer need per page. The chunk's statistics still cover
+    /// every value; pages of a chunk that has several carry none of their own. Unset (the default), each chunk is
+    /// one data page, as before.
+    /// </summary>
+    public int? MaxDataPageValues { get; set; }
 
     /// <summary>
     /// This option is passed to the <see cref="Microsoft.IO.RecyclableMemoryStreamManager"/>, which keeps a pool of
@@ -91,6 +108,58 @@ public class ParquetOptions {
     /// </summary>
     public bool UseBigDecimal { get; set; } = false;
 
+    /// <summary>
+    /// When true, a decimal with more fractional digits than its column's scale is truncated to the scale when written,
+    /// as upstream Parquet.Net does. Off by default: such a value is refused with a <see cref="ParquetException"/>,
+    /// since the file cannot hold it exactly (Lake.NET decision 9).
+    /// </summary>
+    public bool RoundDecimalsToScale { get; set; } = false;
+
+    /// <summary>
+    /// When true, a TIMESTAMP column that is not UTC-adjusted holds a wall-clock time, as the format means: a
+    /// <see cref="DateTime"/> is written as it reads, whatever its <see cref="DateTime.Kind"/>, and reads back with
+    /// <see cref="DateTimeKind.Unspecified"/>. Off by default, as upstream: a <see cref="DateTimeKind.Local"/> value is
+    /// converted to UTC first, and values read back as <see cref="DateTimeKind.Local"/>.
+    /// </summary>
+    public bool UnadjustedTimestampsAsWallClock { get; set; } = false;
+
+    /// <summary>
+    /// Write min/max/null-count statistics in column chunk metadata and data page headers (the default). Files whose
+    /// statistics are never used for pruning (position delete files, for instance) can leave them out.
+    /// </summary>
+    public bool WriteStatistics { get; set; } = true;
+
+    /// <summary>
+    /// When true, the writer writes a page index for every column chunk (parquet-format PageIndex.md): an offset index
+    /// (where each data page starts, its size and its first row) and, for columns with a defined sort order, a column
+    /// index (each page's minimum, maximum and null count), between the last row group and the footer. Readers such as
+    /// DuckDB, Spark and Trino use it to skip pages. Off by default: it changes the files written.
+    /// </summary>
+    public bool WritePageIndex { get; set; } = false;
+
+    /// <summary>
+    /// Columns to write a split block bloom filter for (parquet-format BloomFilter.md), keyed by column path as in
+    /// <see cref="ColumnEncodingHints"/>, with the false positive probability to size each chunk's filter for (0.01 is
+    /// common). Bloom filters suit high-cardinality columns looked up by equality, which bounds cannot prune; they are
+    /// not defined for BOOLEAN columns. Empty by default.
+    /// </summary>
+    public Dictionary<string, double> BloomFilters { get; } = new();
+
+    /// <summary>
+    /// Check the magic bytes at the start of a file as well as at its end (default). Readers over ranged storage turn
+    /// this off to save a request for the first four bytes; the footer and its trailing magic are always checked.
+    /// </summary>
+    public bool ValidateHeaderMagic { get; set; } = true;
+
+    /// <summary>
+    /// Write files with Parquet modular encryption (AES-GCM) using these keys. Not supported when appending.
+    /// </summary>
+    public Encryption.ParquetEncryptionOptions? Encryption { get; set; }
+
+    /// <summary>Keys for reading files with Parquet modular encryption.</summary>
+    public Encryption.ParquetDecryptionOptions? Decryption { get; set; }
+
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)]
     internal Type DecimalType => UseBigDecimal ? typeof(BigDecimal) : typeof(decimal);
 
     /// <summary>

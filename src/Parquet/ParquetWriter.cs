@@ -18,20 +18,24 @@ namespace Parquet;
 /// </summary>
 public sealed class ParquetWriter : ParquetActor, IAsyncDisposable {
     private ThriftFooter? _footer;
+    private bool _footerWritten;
     private readonly ParquetSchema _schema;
     private readonly ParquetOptions _options;
     private bool _dataWritten;
     private readonly List<ParquetRowGroupWriter> _openedWriters = new List<ParquetRowGroupWriter>();
+    private readonly Encryption.FileEncryptor? _encryptor;
 
     private ParquetWriter(ParquetSchema schema, Stream output, ParquetOptions? options = null, bool append = false)
-       : base(output.CanSeek == true ? output : new MeteredWriteStream(output)) {
-        if(output == null)
-            throw new ArgumentNullException(nameof(output));
-
+       : base(output?.CanSeek == true ? output : new MeteredWriteStream(output ?? throw new ArgumentNullException(nameof(output)))) {
         if(!output.CanWrite)
             throw new ArgumentException("stream is not writeable", nameof(output));
         _schema = schema ?? throw new ArgumentNullException(nameof(schema));
         _options = options ?? new ParquetOptions();
+        if(_options.Encryption != null) {
+            if(append)
+                throw new NotSupportedException("appending to encrypted files is not supported");
+            _encryptor = new Encryption.FileEncryptor(_options.Encryption);
+        }
     }
 
     /// <summary>
@@ -58,7 +62,7 @@ public sealed class ParquetWriter : ParquetActor, IAsyncDisposable {
     public ParquetRowGroupWriter CreateRowGroup() {
         _dataWritten = true;
 
-        var writer = new ParquetRowGroupWriter(Stream, _footer!, _options);
+        var writer = new ParquetRowGroupWriter(Stream, _footer!, _options, _encryptor, _openedWriters.Count) { Schema = _schema };
 
         _openedWriters.Add(writer);
 
@@ -82,8 +86,12 @@ public sealed class ParquetWriter : ParquetActor, IAsyncDisposable {
                 throw new IOException($"you can only append to existing streams, but current stream is empty.");
 
             await ValidateFileAsync();
+            if(HasEncryptedFooter)
+                throw new NotSupportedException("appending to encrypted files is not supported");
 
             FileMetaData fileMeta = await ReadMetadataAsync(cancellationToken);
+            if(Decryptor != null)
+                throw new NotSupportedException("appending to encrypted files is not supported");
             _footer = new ThriftFooter(fileMeta);
 
             ValidateSchemasCompatible(_footer, _schema);
@@ -114,7 +122,10 @@ public sealed class ParquetWriter : ParquetActor, IAsyncDisposable {
         }
     }
 
-    private Task WriteMagicAsync() => Stream.WriteAsync(MagicBytes, 0, MagicBytes.Length);
+    // an encrypted footer is marked by "PARE" at both ends
+    private Task WriteMagicAsync() => _encryptor?.EncryptedFooter == true
+        ? Stream.WriteAsync(EncryptedMagicBytes, 0, EncryptedMagicBytes.Length)
+        : Stream.WriteAsync(MagicBytes, 0, MagicBytes.Length);
 
     private void DisposeCore() {
         if(_dataWritten) {
@@ -129,10 +140,22 @@ public sealed class ParquetWriter : ParquetActor, IAsyncDisposable {
     public async ValueTask DisposeAsync() {
         DisposeCore();
 
-        if(_footer == null)
+        if(_footer == null || _footerWritten)
             return;
+        _footerWritten = true;     // a second dispose writes nothing more
 
-        long size = await _footer.WriteAsync(Stream).ConfigureAwait(false);
+        // page indexes and bloom filters go between the last row group and the footer, which points at them
+        await _footer.WriteIndexesAsync(Stream);
+
+        long size;
+        if(_encryptor != null) {
+            _encryptor.Seal(_footer.Meta);
+            byte[] footer = _encryptor.Footer(_footer.Meta);
+            await Stream.WriteAsync(footer, 0, footer.Length);
+            size = footer.Length;
+        } else {
+            size = await _footer.WriteAsync(Stream).ConfigureAwait(false);
+        }
         await Stream.WriteInt32Async((int)size);
         await WriteMagicAsync();
         await Stream.FlushAsync();

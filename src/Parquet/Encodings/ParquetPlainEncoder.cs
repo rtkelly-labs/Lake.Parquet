@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -21,7 +22,6 @@ namespace Parquet.Encodings;
 static class ParquetPlainEncoder {
 
     private static readonly System.Text.Encoding E = System.Text.Encoding.UTF8;
-    private static readonly byte[] ZeroInt32 = BitConverter.GetBytes(0);
     private static readonly ArrayPool<byte> BytePool = ArrayPool<byte>.Shared;
 
     /// <summary>
@@ -39,94 +39,136 @@ static class ParquetPlainEncoder {
         DataColumnStatistics? stats = null) where T : struct {
 
         System.Type t = typeof(T);
+        // Stream.Null asks for the statistics alone (byte stream split pages, and chunks split into several pages,
+        // compute them this way): the values are not encoded at all
+        bool encode = !ReferenceEquals(destination, Stream.Null);
 
         if(t == typeof(bool)) {
             ReadOnlySpan<bool> span = sourceSpan.AsSpan<T, bool>();
-            Encode(span, destination);
-            // no stats for bools
+            if(encode)
+                Encode(span, destination);
+            StatsCompute.Compute(span, stats);
         } else if(t == typeof(byte)) {
             ReadOnlySpan<byte> span = sourceSpan.AsSpan<T, byte>();
-            Encode(span, destination, tse);
+            if(encode)
+                Encode(span, destination, tse);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(sbyte)) {
             ReadOnlySpan<sbyte> span = sourceSpan.AsSpan<T, sbyte>();
-            Encode(span, destination);
+            if(encode)
+                Encode(span, destination);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(short)) {
             ReadOnlySpan<short> span = sourceSpan.AsSpan<T, short>();
-            Encode(span, destination);
+            if(encode)
+                Encode(span, destination);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(ushort)) {
             ReadOnlySpan<ushort> span = sourceSpan.AsSpan<T, ushort>();
-            Encode(span, destination);
+            if(encode)
+                Encode(span, destination);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(int)) {
             ReadOnlySpan<int> span = sourceSpan.AsSpan<T, int>();
-            Encode(span, destination);
-            StatsCompute.Compute(span, stats);
+            if(encode)
+                Encode(span, destination);
+            if(Data.ColumnStatisticsRules.SortOrder(tse) == Data.ColumnSortOrder.Unsigned)
+                StatsCompute.ComputeUnsigned(span, stats);  // unsigned values passed as their bits
+            else
+                StatsCompute.Compute(span, stats);
         } else if(t == typeof(uint)) {
             ReadOnlySpan<uint> span = sourceSpan.AsSpan<T, uint>();
-            Encode(span, destination);
+            if(encode)
+                Encode(span, destination);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(long)) {
             ReadOnlySpan<long> span = sourceSpan.AsSpan<T, long>();
-            Encode(span, destination);
-            StatsCompute.Compute(span, stats);
+            if(encode)
+                Encode(span, destination);
+            if(Data.ColumnStatisticsRules.SortOrder(tse) == Data.ColumnSortOrder.Unsigned)
+                StatsCompute.ComputeUnsigned(span, stats);
+            else
+                StatsCompute.Compute(span, stats);
         } else if(t == typeof(ulong)) {
             ReadOnlySpan<ulong> span = sourceSpan.AsSpan<T, ulong>();
-            Encode(span, destination);
+            if(encode)
+                Encode(span, destination);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(BigInteger)) {
             ReadOnlySpan<BigInteger> span = sourceSpan.AsSpan<T, BigInteger>();
-            Encode(span, destination);
+            if(encode)
+                Encode(span, destination);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(decimal)) {
             ReadOnlySpan<decimal> span = sourceSpan.AsSpan<T, decimal>();
-            Encode(span, destination, tse);
+            if(encode)
+                Encode(span, destination, tse);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(BigDecimal)) {
             ReadOnlySpan<BigDecimal> span = sourceSpan.AsSpan<T, BigDecimal>();
-            Encode(span, destination, tse);
+            if(encode)
+                Encode(span, destination, tse);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(double)) {
             ReadOnlySpan<double> span = sourceSpan.AsSpan<T, double>();
-            Encode(span, destination);
+            if(encode)
+                Encode(span, destination);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(float)) {
             ReadOnlySpan<float> span = sourceSpan.AsSpan<T, float>();
-            Encode(span, destination);
+            if(encode)
+                Encode(span, destination);
+            StatsCompute.Compute(span, stats);
+        } else if(t == typeof(Half)) {
+            ReadOnlySpan<Half> span = sourceSpan.AsSpan<T, Half>();
+            if(encode)
+                Encode(span, destination);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(DateTime)) {
             ReadOnlySpan<DateTime> span = sourceSpan.AsSpan<T, DateTime>();
-            Encode(span, destination, tse);
+            if(encode)
+                Encode(span, destination, tse);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(DateOnly)) {
             ReadOnlySpan<DateOnly> span = sourceSpan.AsSpan<T, DateOnly>();
-            Encode(span, destination, tse);
+            if(encode)
+                Encode(span, destination, tse);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(TimeOnly)) {
             ReadOnlySpan<TimeOnly> span = sourceSpan.AsSpan<T, TimeOnly>();
-            Encode(span, destination, tse);
+            if(encode)
+                Encode(span, destination, tse);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(TimeSpan)) {
             ReadOnlySpan<TimeSpan> span = sourceSpan.AsSpan<T, TimeSpan>();
-            Encode(span, destination, tse);
+            if(encode)
+                Encode(span, destination, tse);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(Interval)) {
             ReadOnlySpan<Interval> span = sourceSpan.AsSpan<T, Interval>();
-            Encode(span, destination);
+            if(encode)
+                Encode(span, destination);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(ReadOnlyMemory<char>)) {
             ReadOnlySpan<ReadOnlyMemory<char>> span = sourceSpan.AsSpan<T, ReadOnlyMemory<char>>();
-            Encode(span, destination);
+            if(encode)
+                Encode(span, destination);
             StatsCompute.Compute(span, stats);
         } else if(t == typeof(ReadOnlyMemory<byte>)) {
             ReadOnlySpan<ReadOnlyMemory<byte>> span = sourceSpan.AsSpan<T, ReadOnlyMemory<byte>>();
-            Encode(span, destination);
-            // todo: minmax
+            if(encode) {
+                if(tse.Type == TType.FIXED_LEN_BYTE_ARRAY)
+                    EncodeFixed(span, destination, tse);
+                else
+                    Encode(span, destination);
+            }
+            // byte-wise min/max is the order of byte arrays, but not of those holding decimals or INTERVAL
+            if(Data.ColumnStatisticsRules.SortOrder(tse) == Data.ColumnSortOrder.Unsigned)
+                StatsCompute.Compute(span, stats);
         } else if(t == typeof(Guid)) {
             ReadOnlySpan<Guid> span = sourceSpan.AsSpan<T, Guid>();
-            Encode(span, destination);
+            if(encode)
+                Encode(span, destination);
             StatsCompute.Compute(span, stats);
         } else {
             throw new NotSupportedException($"no PLAIN encoder exists for {typeof(T)}");
@@ -191,6 +233,9 @@ static class ParquetPlainEncoder {
         } else if(t == typeof(float)) {
             Span<float> span = dest.AsSpan<T, float>();
             elementsRead = Decode(source, span.Slice(0, count));
+        } else if(t == typeof(Half)) {
+            Span<Half> span = dest.AsSpan<T, Half>();
+            elementsRead = Decode(source, span.Slice(0, count));
         } else if(t == typeof(DateTime)) {
             Span<DateTime> span = dest.AsSpan<T, DateTime>();
             elementsRead = Decode(source, span.Slice(0, count), tse);
@@ -231,7 +276,7 @@ static class ParquetPlainEncoder {
 
         System.Type t = value.GetType();
         if(t == typeof(bool)) {
-            result = null;
+            result = new[] { (bool)value ? (byte)1 : (byte)0 };    // PLAIN boolean, as one byte
             return true;
         } else if(t == typeof(byte)) {
             result = BitConverter.GetBytes((int)(byte)value);
@@ -270,6 +315,9 @@ static class ParquetPlainEncoder {
         } else if(t == typeof(float)) {
             result = BitConverter.GetBytes((float)value);
             return true;
+        } else if(t == typeof(Half)) {
+            result = BitConverter.GetBytes((Half)value);
+            return true;
         } else if(t == typeof(byte[])) {
             result = (byte[])value;
             return true;
@@ -285,7 +333,7 @@ static class ParquetPlainEncoder {
             result = ((Interval)value).GetBytes();
             return true;
         } else if(t == typeof(Guid)) {
-            result = ((Guid)value).ToByteArray();
+            result = ((Guid)value).ToByteArray(bigEndian: true);   // the UUID's RFC byte order, as its values are written
             return true;
         } else if(t == typeof(string)) {
             result = System.Text.Encoding.UTF8.GetBytes((string)value);
@@ -307,11 +355,34 @@ static class ParquetPlainEncoder {
             result = BitConverter.ToBoolean(value, 0);
             return true;
         }
+        // before INT32 and INT64, which decimals can be stored as
+        if(tse.IsDecimal()) {
+            result = TryDecodeDecimal(value, tse);
+            return true;
+        }
+        if(options is { TimeMapping: not TimeMapping.Integer } && (tse.LogicalType?.TIME != null
+            || tse.ConvertedType is ConvertedType.TIME_MILLIS or ConvertedType.TIME_MICROS)) {
+            long ticks = tse.Type == TType.INT32
+                ? BitConverter.ToInt32(value, 0) * TimeSpan.TicksPerMillisecond
+                : Time64ToTicks(BitConverter.ToInt64(value, 0), tse);
+            result = options.TimeMapping == TimeMapping.TimeOnly ? new TimeOnly(ticks) : new TimeSpan(ticks);
+            return true;
+        }
         if(tse.Type == TType.INT32) {
-            result = BitConverter.ToInt32(value, 0);
+            int i = BitConverter.ToInt32(value, 0);
+            // narrower and unsigned integers as the column's CLR type (see SchemaEncoder.GetSystemType)
+            result = IntegerBits(tse) switch {
+                (8, true) => (sbyte)i,
+                (8, false) => (byte)i,
+                (16, true) => (short)i,
+                (16, false) => (ushort)i,
+                (32, false) => (uint)i,
+                _ => i
+            };
             return true;
         } else if(tse.Type == TType.INT64) {
-            result = BitConverter.ToInt64(value, 0);
+            long l = BitConverter.ToInt64(value, 0);
+            result = IntegerBits(tse) is (64, false) ? (ulong)l : l;
             return true;
         } else if(tse.Type == TType.INT96) {
             if(value.Length == 12)
@@ -321,9 +392,6 @@ static class ParquetPlainEncoder {
                     result = new BigInteger(value);
             else
                 result = null;
-            return true;
-        } else if(tse.IsDecimal()) {
-            result = TryDecodeDecimal(value, tse);
             return true;
         } else if(tse.Type == TType.DOUBLE) {
             result = BitConverter.ToDouble(value, 0);
@@ -339,23 +407,54 @@ static class ParquetPlainEncoder {
                 result = value;
                 return true;
             }
+        else if(tse.Type == TType.FIXED_LEN_BYTE_ARRAY && tse.LogicalType?.FLOAT16 != null && value.Length == 2) {
+            result = BitConverter.ToHalf(value, 0);
+            return true;
+        } else if(tse.Type == TType.FIXED_LEN_BYTE_ARRAY && tse.LogicalType?.UUID != null && value.Length == 16) {
+            result = new Guid(value, bigEndian: true);  // the RFC 4122 bytes, as the values are written
+            return true;
+        }
+        else if(tse.Type == TType.FIXED_LEN_BYTE_ARRAY && !tse.IsDecimal() && tse.LogicalType?.UUID == null) {
+            result = value;     // fixed[n] (and INTERVAL) as written
+            return true;
+        }
 
         result = null;
         return false;
     }
 
+    private static (int bits, bool signed)? IntegerBits(SchemaElement tse) {
+        if(tse.LogicalType?.INTEGER is IntType it)
+            return (it.BitWidth, it.IsSigned);
+        return tse.ConvertedType switch {
+            ConvertedType.INT_8 => (8, true),
+            ConvertedType.UINT_8 => (8, false),
+            ConvertedType.INT_16 => (16, true),
+            ConvertedType.UINT_16 => (16, false),
+            ConvertedType.UINT_32 => (32, false),
+            ConvertedType.UINT_64 => (64, false),
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// The decimal an INT32/INT64-backed column stores as <paramref name="unscaled"/> times 10^-scale, built from its
+    /// bits: exact on every runtime, and cheaper than a decimal multiplication. Multiplying by a power of ten
+    /// converted from double was exact only while the runtime rounded double-to-decimal conversions to 15 digits;
+    /// from .NET 11 that factor carries the double's error into every value.
+    /// </summary>
+    internal static decimal Unscaled(long unscaled, int scale) {
+        bool negative = unscaled < 0;
+        ulong magnitude = negative ? unchecked((ulong)-(unscaled + 1)) + 1 : (ulong)unscaled;
+        return new decimal(unchecked((int)(uint)magnitude), unchecked((int)(uint)(magnitude >> 32)), 0, negative, (byte)scale);
+    }
+
     private static object TryDecodeDecimal(byte[] value, SchemaElement tse) {
         switch(tse.Type) {
             case TType.INT32:
-                decimal iscaleFactor = (decimal)Math.Pow(10, -tse.Scale!.Value);
-                int iv = BitConverter.ToInt32(value, 0);
-                decimal idv = iv * iscaleFactor;
-                return idv;
+                return Unscaled(BitConverter.ToInt32(value, 0), tse.Scale ?? 0);
             case TType.INT64:
-                decimal lscaleFactor = (decimal)Math.Pow(10, -tse.Scale!.Value);
-                long lv = BitConverter.ToInt64(value, 0);
-                decimal ldv = lv * lscaleFactor;
-                return ldv;
+                return Unscaled(BitConverter.ToInt64(value, 0), tse.Scale ?? 0);
             case TType.FIXED_LEN_BYTE_ARRAY:
                 return new BigDecimal(value, tse);
             default:
@@ -370,8 +469,12 @@ static class ParquetPlainEncoder {
                 result = BitConverter.GetBytes(days);
                 return true;
             case TType.INT64:
-                long unixTime = value.ToUtc().ToUnixMilliseconds();
-                result = BitConverter.GetBytes(unixTime);
+                // In the column's unit, exactly as Encode(ReadOnlySpan<DateTime>) writes its values: statistics in
+                // another unit make readers prune row groups that hold matching rows.
+                using(var ms = new MemoryStream()) {
+                    Encode(new ReadOnlySpan<DateTime>(new[] { value }), ms, tse);
+                    result = ms.ToArray();
+                }
                 return true;
             case TType.INT96:
                 var nano = new NanoTime(value.ToUtc());
@@ -396,8 +499,7 @@ static class ParquetPlainEncoder {
                 result = BitConverter.GetBytes(ms);
                 return true;
             case TType.INT64:
-                long micros = value.Ticks / 10;
-                result = BitConverter.GetBytes(micros);
+                result = BitConverter.GetBytes(TicksToTime64(value.Ticks, tse));
                 return true;
             default:
                 throw new InvalidDataException($"data type '{tse.Type}' does not represent any time types");
@@ -405,6 +507,7 @@ static class ParquetPlainEncoder {
     }
 
     private static bool TryEncode(decimal value, SchemaElement tse, out byte[] result) {
+        CheckFits(value, tse);
         try {
             switch(tse.Type) {
                 case TType.INT32:
@@ -436,14 +539,14 @@ static class ParquetPlainEncoder {
     }
 
     private static bool TryEncode(TimeSpan value, SchemaElement tse, out byte[] result) {
+        CheckTimeOfDay(value);
         switch(tse.Type) {
             case TType.INT32:
-                int ms = (int)value.TotalMilliseconds;
+                int ms = (int)(value.Ticks / TimeSpan.TicksPerMillisecond);
                 result = BitConverter.GetBytes(ms);
                 return true;
             case TType.INT64:
-                long micros = value.Ticks / 10;
-                result = BitConverter.GetBytes(micros);
+                result = BitConverter.GetBytes(TicksToTime64(value.Ticks, tse));
                 return true;
             default:
                 throw new InvalidDataException($"data type '{tse.Type}' does not represent any date types");
@@ -553,8 +656,45 @@ static class ParquetPlainEncoder {
             if(n != 0) {
                 destination.WriteByte(b);
             }
+        } else if(Vector128.IsHardwareAccelerated && data.Length > Vector128<byte>.Count) {
+            EncodeVector128(data, destination);
         } else {
             EncodeOnCpu(data, destination);
+        }
+    }
+
+    /// <summary>
+    /// Booleans to PLAIN bits sixteen at a time with 128-bit vectors: what native AOT's default instruction set and
+    /// Arm64 (whose vectors are 128 bits) accelerate. The bits go to one buffer and the stream once.
+    /// </summary>
+    internal static void EncodeVector128(ReadOnlySpan<bool> data, Stream destination) {
+        ReadOnlySpan<byte> boolBytes = MemoryMarshal.AsBytes(data);
+        int targetLength = (data.Length + 7) / 8;
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(targetLength);
+        try {
+            ref byte current = ref MemoryMarshal.GetReference(boolBytes);
+            int fullVectors = boolBytes.Length / Vector128<byte>.Count;
+            for(int i = 0; i < fullVectors; i++) {
+                Vector128<byte> isFalse = Vector128.Equals(Vector128.LoadUnsafe(ref current), Vector128<byte>.Zero);
+                ushort bits = (ushort)~isFalse.ExtractMostSignificantBits();
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(i * 2), bits);
+                current = ref Unsafe.Add(ref current, Vector128<byte>.Count);
+            }
+            int ib = fullVectors * 2, n = 0;
+            byte b = 0;
+            for(int i = fullVectors * Vector128<byte>.Count; i < boolBytes.Length; i++) {
+                b |= (byte)((data[i] ? 1 : 0) << n);
+                if(++n == 8) {
+                    buffer[ib++] = b;
+                    n = 0;
+                    b = 0;
+                }
+            }
+            if(n != 0)
+                buffer[ib] = b;
+            destination.Write(buffer, 0, targetLength);
+        } finally {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -697,9 +837,22 @@ static class ParquetPlainEncoder {
         destination.Write(bytes);
     }
 
+    // INT96: 12 bytes of little-endian two's complement per value (BigInteger holds an array, so it cannot be cast to bytes)
     public static void Encode(ReadOnlySpan<BigInteger> data, Stream destination) {
-        ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(data);
-        destination.Write(bytes);
+        Span<byte> buffer = stackalloc byte[12];
+        foreach(BigInteger value in data) {
+            buffer.Fill(value.Sign < 0 ? (byte)0xFF : (byte)0);
+            if(!value.TryWriteBytes(buffer, out _))
+                throw new ParquetException($"{value} does not fit in INT96");
+            destination.Write(buffer);
+        }
+    }
+
+    public static int Decode(Span<byte> source, Span<BigInteger> data) {
+        int count = Math.Min(data.Length, source.Length / 12);
+        for(int i = 0; i < count; i++)
+            data[i] = new BigInteger(source.Slice(i * 12, 12));
+        return count;
     }
 
     public static int Decode<T>(Span<byte> source, Span<T> data) where T : struct {
@@ -708,37 +861,85 @@ static class ParquetPlainEncoder {
         return Math.Min(data.Length, source.Length / Unsafe.SizeOf<T>());
     }
 
+    private static readonly ulong[] PowersOfTen = {
+        1, 10, 100, 1_000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000, 1_000_000_000, 10_000_000_000,
+        100_000_000_000, 1_000_000_000_000, 10_000_000_000_000, 100_000_000_000_000, 1_000_000_000_000_000,
+        10_000_000_000_000_000, 100_000_000_000_000_000, 1_000_000_000_000_000_000 };
+
+    /// <summary>
+    /// The unscaled integer an INT32/INT64-backed decimal column stores for <paramref name="value"/>: the value times
+    /// 10^scale, truncated. From the value's bits when it has no more than <paramref name="scale"/> decimal places and
+    /// fits, which is the usual case and costs a multiplication of integers; otherwise by decimal arithmetic, as before.
+    /// </summary>
+    internal static long ToUnscaled(decimal value, int scale, SchemaElement tse) {
+        Span<int> bits = stackalloc int[4];
+        decimal.GetBits(value, bits);
+        int valueScale = (bits[3] >> 16) & 0xFF;
+        if(bits[2] == 0 && valueScale <= scale && scale - valueScale < PowersOfTen.Length) {
+            ulong magnitude = ((ulong)(uint)bits[1] << 32) | (uint)bits[0];
+            ulong factor = PowersOfTen[scale - valueScale];
+            if(magnitude <= long.MaxValue / factor) {
+                long unscaled = (long)(magnitude * factor);
+                return bits[3] < 0 ? -unscaled : unscaled;
+            }
+        }
+        try {
+            return (long)(value * (decimal)Math.Pow(10, scale));
+        } catch(OverflowException) {
+            throw TooLarge(value, tse);
+        }
+    }
+
+    /// <summary>
+    /// A decimal is written only if its integer part fits the column's DECIMAL(precision, scale), precision - scale
+    /// digits: a wider value would make a file that breaks its own schema. Digits beyond the scale are truncated, as
+    /// upstream does.
+    /// </summary>
+    private static void CheckFits(decimal value, SchemaElement tse) {
+        int scale = tse.Scale ?? 0;
+        int precision = tse.Precision ?? 38;
+        int integerDigits = precision - scale;
+        if(integerDigits < 29 && Math.Abs(decimal.Truncate(value)) >= PowerOfTen(integerDigits))
+            throw TooLarge(value, tse);
+    }
+
+    private static decimal PowerOfTen(int n) {
+        decimal p = 1m;
+        for(int i = 0; i < n; i++)
+            p *= 10m;
+        return p;
+    }
+
+    private static ParquetException TooLarge(decimal value, SchemaElement tse) =>
+        new ParquetException($"value '{value}' is too large to fit into scale {tse.Scale} and precision {tse.Precision}");
+
     public static void Encode(ReadOnlySpan<decimal> data, Stream destination, SchemaElement tse) {
         switch(tse.Type) {
-            case TType.INT32:
-                double scaleFactor32 = Math.Pow(10, tse.Scale ?? 0);
-                Span<byte> buf4 = stackalloc byte[4];
-                foreach(decimal d in data)
-                    try {
-                        int i = (int)(d * (decimal)scaleFactor32);
-                        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(buf4, i);
-                        destination.Write(buf4);
-                    } catch(OverflowException) {
-                        throw new ParquetException(
-                           $"value '{d}' is too large to fit into scale {tse.Scale} and precision {tse.Precision}");
+            case TType.INT32: {
+                    int scale = tse.Scale ?? 0;
+                    using var w = new ValueWriter(destination);
+                    foreach(decimal d in data) {
+                        CheckFits(d, tse);
+                        long unscaled = ToUnscaled(d, scale, tse);
+                        if(unscaled < int.MinValue || unscaled > int.MaxValue)
+                            throw TooLarge(d, tse);
+                        w.Write((int)unscaled);
                     }
+                }
                 break;
-            case TType.INT64:
-                double sf64 = Math.Pow(10, tse.Scale ?? 0);
-                Span<byte> buf8 = stackalloc byte[8];
-                foreach(decimal d in data)
-                    try {
-                        long l = (long)(d * (decimal)sf64);
-                        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(buf8, l);
-                        destination.Write(buf8);
-                    } catch(OverflowException) {
-                        throw new ParquetException(
-                           $"value '{d}' is too large to fit into scale {tse.Scale} and precision {tse.Precision}");
+            case TType.INT64: {
+                    int scale = tse.Scale ?? 0;
+                    using var w = new ValueWriter(destination);
+                    foreach(decimal d in data) {
+                        CheckFits(d, tse);
+                        w.Write(ToUnscaled(d, scale, tse));
                     }
+                }
                 break;
             case TType.FIXED_LEN_BYTE_ARRAY:
                 Span<byte> decBuf = stackalloc byte[16];
                 foreach(decimal d in data) {
+                    CheckFits(d, tse);
                     var bd = BigDecimal.FromDecimal(d, tse.Precision, tse.Scale);
                     int written = bd.WriteBytes(decBuf);
                     tse.TypeLength = written;
@@ -762,24 +963,24 @@ static class ParquetPlainEncoder {
     public static int Decode(Span<byte> source, Span<decimal> data, SchemaElement tse) {
         switch(tse.Type) {
             case TType.INT32: {
-                    decimal scaleFactor = (decimal)Math.Pow(10, -tse.Scale ?? 0);
+                    byte scale = (byte)(tse.Scale ?? 0);
                     int[] ints = ArrayPool<int>.Shared.Rent(data.Length);
                     try {
                         Decode(source, ints.AsSpan(0, data.Length));
                         for(int i = 0; i < data.Length; i++)
-                            data[i] = ints[i] * scaleFactor;
+                            data[i] = Unscaled(ints[i], scale);
                         return data.Length;
                     } finally {
                         ArrayPool<int>.Shared.Return(ints);
                     }
                 }
             case TType.INT64: {
-                    decimal scaleFactor = (decimal)Math.Pow(10, -tse.Scale ?? 0);
+                    byte scale = (byte)(tse.Scale ?? 0);
                     long[] longs = ArrayPool<long>.Shared.Rent(data.Length);
                     try {
                         Decode(source, longs.AsSpan(0, data.Length));
                         for(int i = 0; i < data.Length; i++)
-                            data[i] = longs[i] * scaleFactor;
+                            data[i] = Unscaled(longs[i], scale);
                         return data.Length;
                     } finally {
                         ArrayPool<long>.Shared.Return(longs);
@@ -825,24 +1026,24 @@ static class ParquetPlainEncoder {
     public static int Decode(Span<byte> source, Span<BigDecimal> data, SchemaElement tse) {
         switch(tse.Type) {
             case TType.INT32: {
-                    decimal scaleFactor = (decimal)Math.Pow(10, -tse.Scale ?? 0);
+                    byte scale = (byte)(tse.Scale ?? 0);
                     int[] ints = ArrayPool<int>.Shared.Rent(data.Length);
                     try {
                         Decode(source, ints.AsSpan(0, data.Length));
                         for(int i = 0; i < data.Length; i++)
-                            data[i] = BigDecimal.FromDecimal(ints[i] * scaleFactor, tse.Precision, tse.Scale);
+                            data[i] = BigDecimal.FromDecimal(Unscaled(ints[i], scale), tse.Precision, tse.Scale);
                         return data.Length;
                     } finally {
                         ArrayPool<int>.Shared.Return(ints);
                     }
                 }
             case TType.INT64: {
-                    decimal scaleFactor = (decimal)Math.Pow(10, -tse.Scale ?? 0);
+                    byte scale = (byte)(tse.Scale ?? 0);
                     long[] longs = ArrayPool<long>.Shared.Rent(data.Length);
                     try {
                         Decode(source, longs.AsSpan(0, data.Length));
                         for(int i = 0; i < data.Length; i++)
-                            data[i] = BigDecimal.FromDecimal(longs[i] * scaleFactor, tse.Precision, tse.Scale);
+                            data[i] = BigDecimal.FromDecimal(Unscaled(longs[i], scale), tse.Precision, tse.Scale);
                         return data.Length;
                     } finally {
                         ArrayPool<long>.Shared.Return(longs);
@@ -901,18 +1102,78 @@ static class ParquetPlainEncoder {
         return data.Length;
     }
 
+    /// <summary>
+    /// Buffers fixed-width values and length prefixes for a stream, in place of an array and a stream write per value
+    /// (<c>BitConverter.GetBytes</c>), which cost 32 bytes of garbage for every string, binary, date or time written.
+    /// </summary>
+    private sealed class ValueWriter : IDisposable {
+        private readonly Stream _destination;
+        private readonly byte[] _buffer = BytePool.Rent(8192);
+        private int _used;
+
+        public ValueWriter(Stream destination) => _destination = destination;
+
+        public void Write(int value) {
+            if(_used + sizeof(int) > _buffer.Length)
+                Flush();
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(_buffer.AsSpan(_used), value);
+            _used += sizeof(int);
+        }
+
+        public void Write(long value) {
+            if(_used + sizeof(long) > _buffer.Length)
+                Flush();
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(_buffer.AsSpan(_used), value);
+            _used += sizeof(long);
+        }
+
+        public void Write(ReadOnlySpan<byte> bytes) {
+            if(_used + bytes.Length > _buffer.Length) {
+                Flush();
+                if(bytes.Length > _buffer.Length) {
+                    _destination.Write(bytes);
+                    return;
+                }
+            }
+            bytes.CopyTo(_buffer.AsSpan(_used));
+            _used += bytes.Length;
+        }
+
+        public void Flush() {
+            if(_used > 0) {
+                _destination.Write(_buffer, 0, _used);
+                _used = 0;
+            }
+        }
+
+        public void Dispose() {
+            Flush();
+            BytePool.Return(_buffer);
+        }
+    }
+
     public static void Encode(ReadOnlySpan<byte[]> data, Stream destination) {
+        using var w = new ValueWriter(destination);
         foreach(byte[] element in data) {
-            byte[] l = BitConverter.GetBytes(element.Length);
-            destination.Write(l, 0, l.Length);
-            destination.Write(element, 0, element.Length);
+            w.Write(element.Length);
+            w.Write(element.AsSpan());
         }
     }
 
     public static void Encode(ReadOnlySpan<ReadOnlyMemory<byte>> data, Stream destination) {
+        using var w = new ValueWriter(destination);
         foreach(ReadOnlyMemory<byte> element in data) {
-            byte[] l = BitConverter.GetBytes(element.Length);
-            destination.Write(l, 0, l.Length);
+            w.Write(element.Length);
+            w.Write(element.Span);
+        }
+    }
+
+    /// <summary>FIXED_LEN_BYTE_ARRAY: the values back to back, no length prefix; each must be exactly the type length.</summary>
+    public static void EncodeFixed(ReadOnlySpan<ReadOnlyMemory<byte>> data, Stream destination, SchemaElement tse) {
+        int length = tse.TypeLength ?? throw new InvalidDataException($"type length must be set for {nameof(TType.FIXED_LEN_BYTE_ARRAY)}");
+        foreach(ReadOnlyMemory<byte> element in data) {
+            if(element.Length != length)
+                throw new ParquetException($"'{tse.Name}' is FIXED_LEN_BYTE_ARRAY({length}) but a value has {element.Length} bytes");
             destination.Write(element.Span);
         }
     }
@@ -959,23 +1220,26 @@ static class ParquetPlainEncoder {
         int read = 0;
         int sourceOffset = 0;
 
+        // The page buffer is reused once decoded, so the values are copied: into one array per page, of which each
+        // value is a slice (rather than an array per value).
+        byte[] copy = source.ToArray();
         if(tse.Type == TType.FIXED_LEN_BYTE_ARRAY) {
             if(tse.TypeLength == null)
                 throw new InvalidDataException($"type length must be set for {nameof(TType.FIXED_LEN_BYTE_ARRAY)}");
             int length = tse.TypeLength.Value;
             while(read < data.Length) {
-                ReadOnlyMemory<byte> el = source.Slice(sourceOffset, length).ToArray();
+                if(sourceOffset + length > copy.Length)
+                    throw new InvalidDataException("FIXED_LEN_BYTE_ARRAY page is shorter than its values");
+                data[read++] = new ReadOnlyMemory<byte>(copy, sourceOffset, length);
                 sourceOffset += length;
-                data[read++] = el;
             }
         } else {
             while(read < data.Length) {
                 int length = source.ReadInt32(sourceOffset);
                 sourceOffset += sizeof(int);
                 if(length > 0) {
-                    ReadOnlyMemory<byte> el = source.Slice(sourceOffset, length).ToArray();
+                    data[read++] = new ReadOnlyMemory<byte>(copy, sourceOffset, length);
                     sourceOffset += length;
-                    data[read++] = el;
                 } else {
                     data[read++] = ReadOnlyMemory<byte>.Empty;
                 }
@@ -985,13 +1249,13 @@ static class ParquetPlainEncoder {
     }
 
     public static void Encode(ReadOnlySpan<DateTime> data, Stream destination, SchemaElement tse) {
+        using var w = new ValueWriter(destination);
 
         switch(tse.Type) {
             case TType.INT32:
                 foreach(DateTime element in data) {
                     int days = element.ToUnixDays();
-                    byte[] raw = BitConverter.GetBytes(days);
-                    destination.Write(raw, 0, raw.Length);
+                    w.Write(days);
                 }
                 break;
             case TType.INT64:
@@ -999,16 +1263,13 @@ static class ParquetPlainEncoder {
                     foreach(DateTime element in data) {
                         if(tse.LogicalType.TIMESTAMP.Unit.MILLIS is not null) {
                             long unixTime = element.ToUnixMilliseconds();
-                            byte[] raw = BitConverter.GetBytes(unixTime);
-                            destination.Write(raw, 0, raw.Length);
+                            w.Write(unixTime);
                         } else if(tse.LogicalType.TIMESTAMP.Unit.MICROS is not null) {
                             long unixTime = element.ToUtc().ToUnixMicroseconds();
-                            byte[] raw = BitConverter.GetBytes(unixTime);
-                            destination.Write(raw, 0, raw.Length);
+                            w.Write(unixTime);
                         } else if(tse.LogicalType.TIMESTAMP.Unit.NANOS is not null) {
                             long unixTime = element.ToUtc().ToUnixNanoseconds();
-                            byte[] raw = BitConverter.GetBytes(unixTime);
-                            destination.Write(raw, 0, raw.Length);
+                            w.Write(unixTime);
                         } else {
                             throw new ParquetException($"Unexpected TimeUnit: {tse.LogicalType.TIMESTAMP.Unit}");
                         }
@@ -1016,14 +1277,12 @@ static class ParquetPlainEncoder {
                 } else if(tse.IsTimestampMillis()) {
                     foreach(DateTime element in data) {
                         long unixTime = element.ToUtc().ToUnixMilliseconds();
-                        byte[] raw = BitConverter.GetBytes(unixTime);
-                        destination.Write(raw, 0, raw.Length);
+                        w.Write(unixTime);
                     }
                 } else if(tse.IsTimestampMicros()) {
                     foreach(DateTime element in data) {
                         long unixTime = element.ToUtc().ToUnixMicroseconds();
-                        byte[] raw = BitConverter.GetBytes(unixTime);
-                        destination.Write(raw, 0, raw.Length);
+                        w.Write(unixTime);
                     }
                 } else {
                     throw new ArgumentException(
@@ -1034,6 +1293,7 @@ static class ParquetPlainEncoder {
                 }
                 break;
             case TType.INT96:
+                w.Flush();
                 foreach(DateTime element in data) {
                     var nano = new NanoTime(element.ToUtc());
                     nano.Write(destination);
@@ -1046,29 +1306,69 @@ static class ParquetPlainEncoder {
     }
 
     public static void Encode(ReadOnlySpan<DateOnly> data, Stream destination, SchemaElement tse) {
+        using var w = new ValueWriter(destination);
         foreach(DateOnly element in data) {
             int days = element.ToUnixDays();
-            byte[] raw = BitConverter.GetBytes(days);
-            destination.Write(raw, 0, raw.Length);
+            w.Write(days);
         }
     }
+    // TIME stored as INT64 is in microseconds, or nanoseconds when the column's unit says so; .NET ticks are 100 ns
+    private static bool IsNanos(SchemaElement tse) => tse.LogicalType?.TIME?.Unit.NANOS != null;
+
+    private static long TicksToTime64(long ticks, SchemaElement tse) =>
+        IsNanos(tse) ? checked(ticks * TimeSpan.NanosecondsPerTick) : ticks / TimeSpan.TicksPerMicrosecond;
+
+    private static long Time64ToTicks(long value, SchemaElement tse) =>
+        IsNanos(tse) ? value / TimeSpan.NanosecondsPerTick : checked(value * TimeSpan.TicksPerMicrosecond);
+
+    /// <summary>TIME holds a time of day: a TimeSpan written to it is from midnight, under 24 hours.</summary>
+    private static void CheckTimeOfDay(TimeSpan value) {
+        if(value < TimeSpan.Zero || value >= TimeSpan.FromDays(1))
+            throw new ArgumentOutOfRangeException(nameof(value), value, "a TIME column holds a time of day, from 00:00 to under 24:00");
+    }
+
+    // FLOAT16: FIXED_LEN_BYTE_ARRAY(2), the IEEE 754 half's bits, little-endian
+    public static void Encode(ReadOnlySpan<Half> data, Stream destination) {
+        Span<byte> bytes = stackalloc byte[sizeof(ushort)];
+        foreach(Half value in data) {
+            BinaryPrimitives.WriteHalfLittleEndian(bytes, value);
+            destination.Write(bytes);
+        }
+    }
+
+    public static int Decode(Span<byte> source, Span<Half> data) {
+        int count = Math.Min(data.Length, source.Length / sizeof(ushort));
+        for(int i = 0; i < count; i++)
+            data[i] = BinaryPrimitives.ReadHalfLittleEndian(source.Slice(i * sizeof(ushort)));
+        return count;
+    }
+
     public static void Encode(ReadOnlySpan<TimeOnly> data, Stream destination, SchemaElement tse) {
+        using var w = new ValueWriter(destination);
         switch(tse.Type) {
             case TType.INT32:
                 foreach(TimeOnly element in data) {
                     int ticks = (int)(element.Ticks / TimeSpan.TicksPerMillisecond);
-                    byte[] raw = BitConverter.GetBytes(ticks);
-                    destination.Write(raw, 0, raw.Length);
+                    w.Write(ticks);
                 }
                 break;
             case TType.INT64:
-                foreach(TimeOnly element in data) {
-                    long ticks = element.Ticks / 10;
-                    byte[] raw = BitConverter.GetBytes(ticks);
-                    destination.Write(raw, 0, raw.Length);
-                }
+                foreach(TimeOnly element in data)
+                    w.Write(TicksToTime64(element.Ticks, tse));
                 break;
         }
+    }
+
+    private const long UnixEpochTicks = 621_355_968_000_000_000;   // 1970-01-01T00:00:00Z
+
+    private static void UnixToDateTimes(ReadOnlySpan<long> values, Span<DateTime> data, long ticksPerUnit, DateTimeKind kind) {
+        for(int i = 0; i < values.Length; i++)
+            data[i] = new DateTime(checked(UnixEpochTicks + values[i] * ticksPerUnit), kind);
+    }
+
+    private static void UnixNanosToDateTimes(ReadOnlySpan<long> values, Span<DateTime> data, DateTimeKind kind) {
+        for(int i = 0; i < values.Length; i++)
+            data[i] = new DateTime(checked(UnixEpochTicks + values[i] / TimeSpan.NanosecondsPerTick), kind);
     }
 
     public static int Decode(Span<byte> source, Span<DateTime> data, SchemaElement tse) {
@@ -1078,7 +1378,7 @@ static class ParquetPlainEncoder {
                 try {
                     int intsRead = Decode(source, ints.AsSpan(0, data.Length));
                     for(int i = 0; i < intsRead; i++)
-                        data[i] = ints[i].AsUnixDaysInDateTime();
+                        data[i] = new DateTime(checked(UnixEpochTicks + ints[i] * TimeSpan.TicksPerDay), DateTimeKind.Utc);
                     return intsRead;
                 } finally {
                     ArrayPool<int>.Shared.Return(ints);
@@ -1087,40 +1387,23 @@ static class ParquetPlainEncoder {
                 long[] longs = ArrayPool<long>.Shared.Rent(data.Length);
                 try {
                     int longsRead = Decode(source, longs.AsSpan(0, data.Length));
-                    if(tse.LogicalType?.TIMESTAMP is not null) {
-                        for(int i = 0; i < longsRead; i++) {
-                            if(tse.LogicalType.TIMESTAMP.Unit.MILLIS is not null) {
-                                DateTime dt = longs[i].AsUnixMillisecondsInDateTime();
-                                dt = DateTime.SpecifyKind(dt, tse.LogicalType.TIMESTAMP.IsAdjustedToUTC ? DateTimeKind.Utc : DateTimeKind.Local);
-                                data[i] = dt;
-                            } else if(tse.LogicalType.TIMESTAMP.Unit.MICROS is not null) {
-                                long lv = longs[i];
-                                long microseconds = lv % 1000;
-                                lv /= 1000;
-                                DateTime dt = lv.AsUnixMillisecondsInDateTime().AddTicks(microseconds * 10);
-                                dt = DateTime.SpecifyKind(dt, tse.LogicalType.TIMESTAMP.IsAdjustedToUTC ? DateTimeKind.Utc : DateTimeKind.Local);
-                                data[i] = dt;
-                            } else if(tse.LogicalType.TIMESTAMP.Unit.NANOS is not null) {
-                                long lv = longs[i];
-                                long nanoseconds = lv % 1000000;
-                                lv /= 1000000;
-                                DateTime dt = lv.AsUnixMillisecondsInDateTime().AddTicks(nanoseconds / 100); // 1 tick = 100 nanoseconds
-                                dt = DateTime.SpecifyKind(dt, tse.LogicalType.TIMESTAMP.IsAdjustedToUTC ? DateTimeKind.Utc : DateTimeKind.Local);
-                                data[i] = dt;
-                            } else {
-                                throw new ParquetException($"Unexpected TimeUnit: {tse.LogicalType.TIMESTAMP.Unit}");
-                            }
-                        }
+                    ReadOnlySpan<long> values = longs.AsSpan(0, longsRead);
+                    // the unit and kind once per page, and each value straight to ticks: the same DateTime as
+                    // epoch.AddMilliseconds(ms).AddTicks(rest) then SpecifyKind, at a fraction of the cost
+                    if(tse.LogicalType?.TIMESTAMP is { } timestamp) {
+                        DateTimeKind kind = timestamp.IsAdjustedToUTC ? DateTimeKind.Utc : DateTimeKind.Local;
+                        if(timestamp.Unit.MILLIS is not null)
+                            UnixToDateTimes(values, data, TimeSpan.TicksPerMillisecond, kind);
+                        else if(timestamp.Unit.MICROS is not null)
+                            UnixToDateTimes(values, data, TimeSpan.TicksPerMicrosecond, kind);
+                        else if(timestamp.Unit.NANOS is not null)
+                            UnixNanosToDateTimes(values, data, kind);
+                        else
+                            throw new ParquetException($"Unexpected TimeUnit: {timestamp.Unit}");
                     } else if(tse.IsTimestampMicros()) {
-                        for(int i = 0; i < longsRead; i++) {
-                            long lv = longs[i];
-                            long microseconds = lv % 1000;
-                            lv /= 1000;
-                            data[i] = lv.AsUnixMillisecondsInDateTime().AddTicks(microseconds * 10);
-                        }
+                        UnixToDateTimes(values, data, TimeSpan.TicksPerMicrosecond, DateTimeKind.Utc);
                     } else {
-                        for(int i = 0; i < longsRead; i++)
-                            data[i] = longs[i].AsUnixMillisecondsInDateTime();
+                        UnixToDateTimes(values, data, TimeSpan.TicksPerMillisecond, DateTimeKind.Utc);
                     }
                     return longsRead;
                 } finally {
@@ -1174,7 +1457,7 @@ static class ParquetPlainEncoder {
                     while(srcPos + sizeof(long) <= source.Length && i < data.Length) {
                         long lv = source.ReadInt64(srcPos);
                         srcPos += sizeof(long);
-                        data[i++] = new TimeOnly(lv * 10);
+                        data[i++] = new TimeOnly(Time64ToTicks(lv, tse));
                     }
                     return i;
                 }
@@ -1184,19 +1467,18 @@ static class ParquetPlainEncoder {
     }
 
     public static void Encode(ReadOnlySpan<TimeSpan> data, Stream destination, SchemaElement tse) {
+        using var w = new ValueWriter(destination);
         switch(tse.Type) {
             case TType.INT32:
                 foreach(TimeSpan ts in data) {
-                    int ms = (int)ts.TotalMilliseconds;
-                    byte[] raw = BitConverter.GetBytes(ms);
-                    destination.Write(raw, 0, raw.Length);
+                    CheckTimeOfDay(ts);
+                    w.Write((int)(ts.Ticks / TimeSpan.TicksPerMillisecond));
                 }
                 break;
             case TType.INT64:
                 foreach(TimeSpan ts in data) {
-                    long micros = ts.Ticks / 10;
-                    byte[] raw = BitConverter.GetBytes(micros);
-                    destination.Write(raw, 0, raw.Length);
+                    CheckTimeOfDay(ts);
+                    w.Write(TicksToTime64(ts.Ticks, tse));
                 }
                 break;
             default:
@@ -1222,7 +1504,7 @@ static class ParquetPlainEncoder {
                     while(srcPos + sizeof(long) <= source.Length && i < data.Length) {
                         long lv = source.ReadInt64(srcPos);
                         srcPos += sizeof(long);
-                        data[i++] = new TimeSpan(lv * 10);
+                        data[i++] = new TimeSpan(Time64ToTicks(lv, tse));
                     }
                     return i;
                 }
@@ -1280,10 +1562,7 @@ static class ParquetPlainEncoder {
                 }
 
                 // write our data
-                if(len == 0)
-                    Array.Copy(ZeroInt32, 0, rb, rbOffset, ZeroInt32.Length);
-                else
-                    Array.Copy(BitConverter.GetBytes(len), 0, rb, rbOffset, sizeof(int));
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(rb.AsSpan(rbOffset), len);
                 rbOffset += sizeof(int);
                 if(len > 0) {
                     E.GetBytes(s.Span, rb.AsSpan(rbOffset));
@@ -1356,14 +1635,17 @@ static class ParquetPlainEncoder {
 
         } else {
 
+            // One char array per page (UTF-8 never decodes to more chars than it has bytes), each value a slice of it,
+            // rather than an array per value.
+            char[] chars = new char[source.Length];
+            int used = 0;
             for(int spanIdx = 0; spanIdx < source.Length && i < data.Length; i++) {
                 int length = source.ReadInt32(spanIdx);
                 spanIdx += sizeof(int);
                 Span<byte> elementSpan = source.Slice(spanIdx, length);
-                char[] charBuffer = new char[System.Text.Encoding.UTF8.GetCharCount(elementSpan)];
-                decoder.GetChars(elementSpan, charBuffer, flush: true);
-                ReadOnlyMemory<char> charMemory = charBuffer.AsMemory();
-                data[i] = charMemory;
+                int count = decoder.GetChars(elementSpan, chars.AsSpan(used), flush: true);
+                data[i] = new ReadOnlyMemory<char>(chars, used, count);
+                used += count;
                 spanIdx += length;
             }
         }

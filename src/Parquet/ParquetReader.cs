@@ -37,10 +37,11 @@ public class ParquetReader : ParquetActor, IAsyncDisposable {
     }
 
     private async Task InitialiseAsync(CancellationToken cancellationToken) {
-        await ValidateFileAsync();
+        await ValidateFileAsync(_parquetOptions.ValidateHeaderMagic);
 
         //read metadata instantly, now
-        _meta = await ReadMetadataAsync(cancellationToken);
+        _meta = await ReadMetadataAsync(cancellationToken, _parquetOptions.Decryption);
+        FooterLength = LastFooterLength;
         _thriftFooter = new ThriftFooter(_meta);
 
         InitRowGroupReaders();
@@ -120,6 +121,14 @@ public class ParquetReader : ParquetActor, IAsyncDisposable {
     public ParquetSchema Schema => _thriftFooter!.CreateModelSchema(_parquetOptions);
 
     /// <summary>
+    /// The leaf columns as stored (physical type, annotations, field IDs, levels), in file order.
+    /// </summary>
+    public IReadOnlyList<ColumnDescriptor> Columns => ColumnDescriptor.Of(_meta!.Schema);
+
+    /// <summary>Length of the footer in bytes, as stored before the trailing magic.</summary>
+    public int FooterLength { get; private set; }
+
+    /// <summary>
     /// Internal parquet metadata
     /// </summary>
     public FileMetaData? Metadata => _meta;
@@ -146,8 +155,9 @@ public class ParquetReader : ParquetActor, IAsyncDisposable {
         if(_meta?.RowGroups == null)
             throw new InvalidOperationException("no row groups in metadata");
 
-        foreach(RowGroup rowGroup in _meta.RowGroups) {
-            _groupReaders.Add(new ParquetRowGroupReader(rowGroup, _thriftFooter!, Stream, _parquetOptions));
+        for(int i = 0; i < _meta.RowGroups.Count; i++) {
+            _groupReaders.Add(new ParquetRowGroupReader(_meta.RowGroups[i], _thriftFooter!, Stream, _parquetOptions,
+                Decryptor, _meta.RowGroups[i].Ordinal ?? i));
         }
     }
 

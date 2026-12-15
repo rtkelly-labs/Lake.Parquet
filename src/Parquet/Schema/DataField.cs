@@ -1,4 +1,5 @@
-﻿using System;
+﻿using System.Diagnostics.CodeAnalysis;
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Numerics;
@@ -22,6 +23,7 @@ public class DataField : Field, ICloneable {
         typeof(long), typeof(ulong),
         typeof(float),
         typeof(double),
+        typeof(Half),
         typeof(decimal),
         typeof(BigDecimal),
         typeof(BigInteger),
@@ -44,7 +46,6 @@ public class DataField : Field, ICloneable {
 
     private bool _isNullable;
     private bool _isArray;
-    private int _fieldId = -1;
 
     /// <summary>
     /// When true, this element is allowed to have nulls.
@@ -77,11 +78,6 @@ public class DataField : Field, ICloneable {
     /// </summary>
     public Type ClrNullableIfHasNullsType { get; set; } = typeof(void);
 
-    /// <summary>
-    /// Optional metadata integer, used in Lake implementations. If this field is set, writer will assign the appropriate metadata.
-    /// See https://arrow.apache.org/docs/cpp/parquet.html#parquet-field-id
-    /// </summary>
-    public int FieldId { get => _fieldId; set => _fieldId = value; }
 
     /// <summary>
     /// Creates a new instance of <see cref="DataField"/> by name and CLR type.
@@ -100,12 +96,14 @@ public class DataField : Field, ICloneable {
     /// When set, uses this property to get the field's data. When not set, uses the property that matches the name
     /// parameter.
     /// </param>
-    public DataField(string name, Type clrType, bool? isNullable = null, bool? isArray = null, string? propertyName = null)
+    public DataField(string name, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type clrType, bool? isNullable = null, bool? isArray = null, string? propertyName = null)
        : base(name, SchemaType.Data) {
 
         Discover(clrType, out Type baseType, out bool discIsArray, out bool discIsNullable);
         ClrType = baseType;
-        if(!CanCreateFrom(ClrType)) {
+        // a TIME column as TimeOnly or TimeSpan is declared with TimeDataField, which gives the unit
+        bool time = this is TimeDataField && (ClrType == typeof(TimeOnly) || ClrType == typeof(TimeSpan));
+        if(!time && !CanCreateFrom(ClrType)) {
             if(baseType == typeof(DateTimeOffset)) {
                 throw new NotSupportedException($"{nameof(DateTimeOffset)} support was dropped due to numerous ambiguity issues, please use {nameof(DateTime)} from now on.");
             }
@@ -113,7 +111,7 @@ public class DataField : Field, ICloneable {
             throw new NotSupportedException($"type {clrType} is not supported");
         }
 
-        if(_alternativeToPhysicalType.TryGetValue(ClrType, out Type? physicalType)) {
+        if(!time && _alternativeToPhysicalType.TryGetValue(ClrType, out Type? physicalType)) {
             ClrType = physicalType;
         }
 
@@ -190,7 +188,7 @@ public class DataField : Field, ICloneable {
 
     #region [ Type Resolution ]
 
-    private static void Discover(Type t, out Type baseType, out bool isArray, out bool isNullable) {
+    private static void Discover([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type t, out Type baseType, out bool isArray, out bool isNullable) {
         baseType = t;
         isArray = false;
         isNullable = false;
@@ -211,11 +209,38 @@ public class DataField : Field, ICloneable {
         }
     }
 
+    /// <summary>
+    /// For byte array fields: store every value as exactly this many bytes, as FIXED_LEN_BYTE_ARRAY (for example
+    /// Iceberg's <c>fixed[n]</c>); null for variable-length BYTE_ARRAY. Set when reading such a column.
+    /// </summary>
+    public int? FixedLength { get; set; }
+
     internal bool IsCompatibleWith(Type structType) {
         return structType == ClrType ||
             (structType == typeof(ReadOnlyMemory<char>) && ClrType == typeof(string)) ||
-            (structType == typeof(ReadOnlyMemory<byte>) && ClrType == typeof(byte[]));
+            (structType == typeof(ReadOnlyMemory<byte>) && ClrType == typeof(byte[])) ||
+            structType == PhysicalClrType;
     }
+
+    /// <summary>
+    /// The CLR type of this column's physical Parquet type: <see cref="bool"/> (BOOLEAN), <see cref="int"/> (INT32),
+    /// <see cref="long"/> (INT64), <see cref="float"/>, <see cref="double"/>, or <see cref="ReadOnlyMemory{T}"/> of
+    /// bytes (BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY); null for INT96. Low-level reads and writes
+    /// (<see cref="ParquetRowGroupReader.ReadRawAsync{T}"/>, <see cref="ParquetRowGroupWriter.WriteAsync{T}(DataField, ReadOnlyMemory{T}, ReadOnlyMemory{int}?, Dictionary{string, string}?, System.Threading.CancellationToken)"/>)
+    /// accept it as well as <see cref="ClrType"/>, and then move stored values as they are, without the logical
+    /// conversion: timestamps and times as their <c>long</c>/<c>int</c> units (nanoseconds intact), dates as days,
+    /// decimals as unscaled integers or big-endian bytes, unsigned integers as their signed bit patterns. The
+    /// column's logical annotation is written as usual.
+    /// </summary>
+    public Type? PhysicalClrType => (SchemaElement ?? SchemaEncoder.Encode(this, new ParquetOptions())).Type switch {
+        Meta.Type.BOOLEAN => typeof(bool),
+        Meta.Type.INT32 => typeof(int),
+        Meta.Type.INT64 => typeof(long),
+        Meta.Type.FLOAT => typeof(float),
+        Meta.Type.DOUBLE => typeof(double),
+        Meta.Type.BYTE_ARRAY or Meta.Type.FIXED_LEN_BYTE_ARRAY => typeof(ReadOnlyMemory<byte>),
+        _ => null
+    };
 
     /// <summary>
     /// Simple memberwise clone
