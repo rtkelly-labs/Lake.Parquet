@@ -25,6 +25,10 @@ sealed class ColumnEncryptor {
             ? AesModules.Aad(_fileAad, ModuleType.DictionaryPageHeader, _rowGroup, _column)
             : AesModules.Aad(_fileAad, ModuleType.DataPageHeader, _rowGroup, _column, page));
 
+    /// <summary>Encrypts a whole module: a column or offset index, or a bloom filter's header or bitset (always AES-GCM).</summary>
+    public byte[] Module(ReadOnlySpan<byte> data, ModuleType type) =>
+        AesModules.EncryptGcm(_key, data, AesModules.Aad(_fileAad, type, _rowGroup, _column));
+
     public byte[] Page(ReadOnlySpan<byte> data, bool dictionary, int page) =>
         _ctr
             ? AesModules.EncryptCtr(_key, data)
@@ -60,6 +64,13 @@ sealed class ColumnDecryptor {
             : AesModules.DecryptGcm(_key, module, dictionary
                 ? AesModules.Aad(_fileAad, ModuleType.DictionaryPage, _rowGroup, _column)
                 : AesModules.Aad(_fileAad, ModuleType.DataPage, _rowGroup, _column, page));
+
+    /// <summary>
+    /// Reads and decrypts a whole module at the stream's position: a column or offset index, or a bloom filter's header
+    /// or bitset. These are always AES-GCM, even under AES_GCM_CTR_V1.
+    /// </summary>
+    public byte[] Module(Stream s, ModuleType type) =>
+        AesModules.DecryptGcm(_key, ReadModule(s), AesModules.Aad(_fileAad, type, _rowGroup, _column));
 
     private static byte[] ReadModule(Stream s) {
         byte[] prefix = new byte[AesModules.LengthPrefix];

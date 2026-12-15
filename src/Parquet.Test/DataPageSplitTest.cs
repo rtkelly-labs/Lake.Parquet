@@ -127,4 +127,27 @@ public class DataPageSplitTest {
         Assert.Equal(definition, readDefinition);
         Assert.Equal(repetition, readRepetition);
     }
+
+    [Fact]
+    public async Task An_encrypted_chunk_holds_at_most_32768_pages() {
+        // the page ordinal in an encrypted module's AAD is a 16-bit integer: ordinals 0 to 32,767
+        var id = new DataField<int>("id");
+        var options = new ParquetOptions {
+            MaxDataPageValues = 1, Encryption = new Encryption.ParquetEncryptionOptions { FooterKey = new byte[16] }
+        };
+        int[] ids = Enumerable.Range(0, 32_768).ToArray();
+        byte[] file = await WriteAsync(new ParquetSchema(id), options, rg => rg.WriteAsync<int>(id, ids));
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file), new ParquetOptions {
+            Decryption = new Encryption.ParquetDecryptionOptions { FooterKey = new byte[16] }
+        })) {
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            int[] read = new int[ids.Length];
+            await rowGroup.ReadAsync<int>(reader.Schema.GetDataFields()[0], read);
+            Assert.Equal(ids, read);
+        }
+        ParquetException e = await Assert.ThrowsAsync<ParquetException>(() =>
+            WriteAsync(new ParquetSchema(id), options, rg => rg.WriteAsync<int>(id, new int[32_769])));
+        Assert.Contains("'id'", e.Message);
+        Assert.Contains("32768", e.Message);
+    }
 }

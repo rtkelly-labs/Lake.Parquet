@@ -45,9 +45,15 @@
     <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Parquet' and '$(LakeKeepSerializer)' != 'true'">
         <!-- ParquetOptions' docs link to ParquetSerializer for its serializer-only options -->
         <NoWarn>$(NoWarn);CS1574</NoWarn>
+        <!--
+          The trimming and AOT analyzers, as errors (the project treats warnings as errors): with the serializer left
+          out, Lake.Parquet has no finding, and a change that adds one fails the build. Lake.Parquet.AotTests proves it
+          under native AOT.
+        -->
+        <IsAotCompatible>true</IsAotCompatible>
     </PropertyGroup>
     <ItemGroup Condition="'$(MSBuildProjectName)' == 'Parquet' and '$(LakeKeepSerializer)' != 'true'">
-        <Compile Remove="Serialization\ParquetSerializer.cs;Serialization\ParquetClrSchemaExtensions.cs;Serialization\Dremel\**;Extensions\ExpressionExtensions.cs" />
+        <Compile Remove="Serialization\ParquetSerializer.cs;Serialization\ParquetClrSchemaExtensions.cs;Serialization\Dremel\**;Extensions\ExpressionExtensions.cs;Utils\FileMerger.cs;Data\RawColumnData.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Strip\*.cs" />
     </ItemGroup>
 
@@ -57,6 +63,11 @@
       legacy lists) keep running against the fork.
     -->
     <ItemGroup Condition="'$(MSBuildProjectName)' == 'Parquet.Test' and '$(LakeKeepSerializer)' != 'true'">
-        <Compile Remove="Serialisation\**;Integration\ParquetSerializerTest.cs;Extensions\ParquetClrSchemaExtensionsTest.cs;EncryptionTest.cs;ParquetReaderOnTestFilesTest.cs;Reader\ParquetCsvComparison.cs;Reader\TestDataTest.cs;Schema\LegacyListTest.cs" />
+        <Compile Remove="Serialisation\**;Integration\ParquetSerializerTest.cs;Extensions\ParquetClrSchemaExtensionsTest.cs;EncryptionTest.cs;ParquetReaderOnTestFilesTest.cs;Reader\ParquetCsvComparison.cs;Reader\TestDataTest.cs;Schema\LegacyListTest.cs;Utils\FIleMergerTest.cs;Extensions\StatsComputeTest.cs" />
+        <!--
+          RawColumnData only tests use (with ParquetRowGroupReader.ReadRawColumnDataAsync, left out by the manifest):
+          compiled into the test assembly instead of the package. LakeRawColumnDataReader.cs stands in for the helper.
+        -->
+        <Compile Include="..\Parquet\Data\RawColumnData.cs" />
     </ItemGroup>
 </Project>

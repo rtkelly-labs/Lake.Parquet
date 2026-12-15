@@ -1,4 +1,5 @@
-﻿using System;
+﻿using System.Diagnostics.CodeAnalysis;
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Numerics;
@@ -22,6 +23,7 @@ public class DataField : Field, ICloneable {
         typeof(long), typeof(ulong),
         typeof(float),
         typeof(double),
+        typeof(Half),
         typeof(decimal),
         typeof(BigDecimal),
         typeof(BigInteger),
@@ -94,12 +96,14 @@ public class DataField : Field, ICloneable {
     /// When set, uses this property to get the field's data. When not set, uses the property that matches the name
     /// parameter.
     /// </param>
-    public DataField(string name, Type clrType, bool? isNullable = null, bool? isArray = null, string? propertyName = null)
+    public DataField(string name, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type clrType, bool? isNullable = null, bool? isArray = null, string? propertyName = null)
        : base(name, SchemaType.Data) {
 
         Discover(clrType, out Type baseType, out bool discIsArray, out bool discIsNullable);
         ClrType = baseType;
-        if(!CanCreateFrom(ClrType)) {
+        // a TIME column as TimeOnly or TimeSpan is declared with TimeDataField, which gives the unit
+        bool time = this is TimeDataField && (ClrType == typeof(TimeOnly) || ClrType == typeof(TimeSpan));
+        if(!time && !CanCreateFrom(ClrType)) {
             if(baseType == typeof(DateTimeOffset)) {
                 throw new NotSupportedException($"{nameof(DateTimeOffset)} support was dropped due to numerous ambiguity issues, please use {nameof(DateTime)} from now on.");
             }
@@ -107,7 +111,7 @@ public class DataField : Field, ICloneable {
             throw new NotSupportedException($"type {clrType} is not supported");
         }
 
-        if(_alternativeToPhysicalType.TryGetValue(ClrType, out Type? physicalType)) {
+        if(!time && _alternativeToPhysicalType.TryGetValue(ClrType, out Type? physicalType)) {
             ClrType = physicalType;
         }
 
@@ -184,7 +188,7 @@ public class DataField : Field, ICloneable {
 
     #region [ Type Resolution ]
 
-    private static void Discover(Type t, out Type baseType, out bool isArray, out bool isNullable) {
+    private static void Discover([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type t, out Type baseType, out bool isArray, out bool isNullable) {
         baseType = t;
         isArray = false;
         isNullable = false;

@@ -47,7 +47,9 @@ Each change is:
 - **Recorded** in [`docs/changes/`](docs/changes/), with whether it has gone upstream.
 - **Retired** once upstream has it or an equivalent, whoever raised it there.
 
-The aim is for the list to shrink, not grow. [`docs/vision.md`](docs/vision.md) has the reasoning
+The aim is for the list to shrink, not grow. The fork's decisions and process are documented in Lake.NET, under
+[`docs/lake-parquet/`](https://github.com/rtkelly-labs/Lake.NET/tree/main/docs/lake-parquet), starting with its [decisions](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/decisions.md);
+this repository carries the code and one record per change. [Lake.NET's `docs/lake-parquet/vision.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/vision.md) has the reasoning
 and the boundaries.
 
 ## Using it
@@ -99,18 +101,18 @@ Every change also exists as a branch `lake/change/NNNN-name`: upstream plus that
 the changes it depends on), rebuilt at every rebaseline. Its diff against upstream is exactly what an
 upstream pull request would contain.
 
-[`docs/maintaining.md`](docs/maintaining.md) is the guide to this structure: every ref and what
+[Lake.NET's `docs/lake-parquet/maintaining.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/maintaining.md) is the guide to this structure: every ref and what
 moves it, how to rebaseline onto upstream, re-basing other branches onto a new stack with one command
 (the `rewire` command of [`eng/lake/Lake.Stack`](eng/lake/Lake.Stack), the C# tool that runs
 the whole process), and resolving a rebase that stops.
-[`docs/changes/README.md`](docs/changes/README.md) has the rules for changes and their records.
+[Lake.NET's `docs/lake-parquet/changes.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/changes.md) has the rules for changes and their records.
 
 ## How it is tested
 
 Beyond upstream's suite and each change's own tests, a conformance harness generates random schemas, values and
 writer options and checks every file against parquet-cpp in both directions (what the library writes, and what
 parquet-cpp writes for the library to read), statistics and encryption included; and `lake-stack verify` proves
-each change alone on upstream. [`docs/testing.md`](docs/testing.md) has every layer and how to run it.
+each change alone on upstream. [Lake.NET's `docs/lake-parquet/testing.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/testing.md) has every layer and how to run it.
 
 ## How Lake.Parquet is built
 
@@ -138,13 +140,21 @@ Upstream's `ParquetSerializer` maps classes to columns at run time with reflecti
 expression trees: `Serialization/ParquetSerializer.cs`, `Serialization/ParquetClrSchemaExtensions.cs`,
 `Serialization/Dremel/` and `Extensions/ExpressionExtensions.cs`, about 2,600 lines. Parquet.SourceGenerator
 does the same at compile time, and neither it nor Lake.NET calls the serializer, so the Lake build does
-not compile those files. They stay in the tree as upstream wrote them, so a rebaseline never conflicts
-on them. [`eng/lake/Strip/`](eng/lake/Strip/) holds the one method the rest of the library used from
-them. The attribute types in `Serialization/Attributes/` stay.
+not compile those files, nor `Utils/FileMerger.cs`, which only they and its own test used. They stay in
+the tree as upstream wrote them, so a rebaseline never conflicts on them. [`eng/lake/Strip/`](eng/lake/Strip/)
+holds the one method the rest of the library used from them. The attribute types in
+`Serialization/Attributes/` stay.
 
-With the serializer gone, the trimming and AOT analyzers (`-p:IsAotCompatible=true`) report 14
-findings in five files, where they reported 76: the untyped `ReadRawColumnDataBaseAsync` and its writer
-counterpart, `FileMerger`, `MapField`, and the CLR type helpers in `Extensions/ParquetClrSchemaExtensions.cs`.
+Members that only that code used are left out too, by [`eng/lake/StripMembers.cs`](eng/lake/StripMembers.cs)
+on the CI copy before the rename: the untyped `ReadRawColumnDataBaseAsync` and the writer's
+`RawColumnData` overloads, `MapField.CreateSimpleDictionary`, and five CLR type helpers. Each is named in
+[`eng/lake/strip-members.json`](eng/lake/strip-members.json) with a hash of its syntax, so when upstream
+edits, renames or removes one the build fails and says which, rather than removing something new
+unseen (`dotnet run eng/lake/StripMembers.cs -- . eng/lake/strip-members.json --hashes` prints the
+current hashes).
+
+With those gone, the trimming and AOT analyzers (`-p:IsAotCompatible=true`) report 3 findings, where
+they reported 76: the CLR type helpers `DataField` uses when it is built from a type.
 `-p:LakeKeepSerializer=true` builds the package with the serializer, to compare.
 
 Upstream's `build.yml` stays as upstream wrote it. `lake-ci` is the fork's own required check.
@@ -152,7 +162,7 @@ Upstream's `build.yml` stays as upstream wrote it. `lake-ci` is the fork's own r
 ## Contributing
 
 - A new change is a pull request whose squash commit is titled `lake(NNNN): title` and that adds its
-  record `docs/changes/NNNN-name.md` ([format](docs/changes/README.md)).
+  record `docs/changes/NNNN-name.md` ([format](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/changes.md)).
 - A fix to an existing change is a pull request titled `fixup! lake(NNNN): title`; the next rebaseline
   folds it into that change's commit.
 - Prefer upstream. If a change is useful to everyone, it belongs in Parquet.Net; the record links the
