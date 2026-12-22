@@ -17,7 +17,7 @@ static class LakeRawColumnDataReader {
 
     public static async ValueTask<RawColumnData<T>> ReadRawColumnDataAsync<T>(this ParquetRowGroupReader reader, DataField field,
         CancellationToken cancellationToken = default) where T : struct {
-        long numValues = reader.GetMetadata(field)!.MetaData!.NumValues;
+        long numValues = reader.GetMetadata(field)?.MetaData?.NumValues ?? 0; // ReadRawAsync refuses a column without metadata
         IMemoryOwner<T> values = MemoryOwner<T>.Allocate((int)numValues);
         IMemoryOwner<int>? definitionLevels = field.MaxDefinitionLevel > 0 ? MemoryOwner<int>.Allocate((int)numValues) : null;
         IMemoryOwner<int>? repetitionLevels = field.MaxRepetitionLevel > 0 ? MemoryOwner<int>.Allocate((int)numValues) : null;

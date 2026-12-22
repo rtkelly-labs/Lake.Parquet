@@ -28,7 +28,8 @@ decoded with the rest of a rented, uncleared `ArrayPool` buffer standing in for 
   `compressed_page_size` from 10 into 2; it read cleanly or failed depending on the test order.
 - **Change:**
   - UNCOMPRESSED (v1 pages and dictionary pages): fewer bytes than `uncompressed_page_size` is an
-    `EndOfStreamException`. For this codec the two sizes are the same by definition, so a valid file never has fewer.
+    `EndOfStreamException` (`ReadExactlyAsync` in place of `CopyToAsync`). For this codec the two sizes are the same by
+    definition, so a valid file never has fewer.
   - v2 pages: fewer bytes in the file than `compressed_page_size` is an `EndOfStreamException`, as
     `ReadBytesExactlyAsync` already does for encrypted pages.
   - Brotli and LZ4: the result is sliced to what was decompressed, as `GzipDecompress` already does (and zstd sizes its
@@ -40,14 +41,15 @@ decoded with the rest of a rented, uncleared `ArrayPool` buffer standing in for 
 
 ## Evaluation
 
-- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0): known findings **715 → 698**. The 17 cases taken
+- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0): known findings **715 → 698** (714 → 697 on
+  `lake(0089)`). The 17 cases taken
   off are `map_simple.parquet|flip@9.4` (the record's example above, listed as `any` since the rebase onto
   `lake(0049)`) and `compressed=0` edits (`map_simple`, `simplenested`, `byte_stream_split_256`, `snappy-nation.impala` and
   `v2/v2_snappy` pages) that were `any` and now fail cleanly on every run. The other 33 `compressed=0` cases were `any` and now fail the same way on every run (gzip,
   zstd and snappy pages with no bytes decompress to nothing, and the RLE decoder then reads past the end: F9), so they are
   listed with their exception instead of `any`. `any` is left only on the 46 `2^28` cases (huge rents, F5, F6, F8).
   No case that read cleanly before fails now; two runs on each framework agree except for the `2^28` cases.
-- **The whole suite:** net10.0 and net8.0 each 2,813 passed (on `lake(0055)`), 4 skipped, 0 failed (pyarrow installed, so the
+- **The whole suite:** net10.0 and net8.0 each 3,176 passed (on `lake(0089)`), 4 skipped, 0 failed (pyarrow installed, so the
   pyarrow test ran).
 - **Performance:** one integer comparison per page; no copies. Not measurable.
 
