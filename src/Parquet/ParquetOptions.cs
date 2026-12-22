@@ -41,6 +41,13 @@ public class ParquetOptions {
     public bool UseDateOnlyTypeForDates { get; set; } = false;
 
     /// <summary>
+    /// The CLR type TIME columns are read as: their unit's integer (the default, lossless), <see cref="TimeOnly"/> or
+    /// <see cref="TimeSpan"/>. To write a TIME column from either, declare it with a <see cref="TimeDataField"/> of that
+    /// type.
+    /// </summary>
+    public TimeMapping TimeMapping { get; set; } = TimeMapping.Integer;
+
+    /// <summary>
     /// Specifies hints to the writers about which encoding to use for specific columns. To get column path use
     /// <see cref="Field.Path"/> on <see cref="DataField"/>.
     /// </summary>
@@ -102,10 +109,41 @@ public class ParquetOptions {
     public bool UseBigDecimal { get; set; } = false;
 
     /// <summary>
+    /// When true, a decimal with more fractional digits than its column's scale is truncated to the scale when written,
+    /// as upstream Parquet.Net does. Off by default: such a value is refused with a <see cref="ParquetException"/>,
+    /// since the file cannot hold it exactly (Lake.NET decision 9).
+    /// </summary>
+    public bool RoundDecimalsToScale { get; set; } = false;
+
+    /// <summary>
+    /// When true, a TIMESTAMP column that is not UTC-adjusted holds a wall-clock time, as the format means: a
+    /// <see cref="DateTime"/> is written as it reads, whatever its <see cref="DateTime.Kind"/>, and reads back with
+    /// <see cref="DateTimeKind.Unspecified"/>. Off by default, as upstream: a <see cref="DateTimeKind.Local"/> value is
+    /// converted to UTC first, and values read back as <see cref="DateTimeKind.Local"/>.
+    /// </summary>
+    public bool UnadjustedTimestampsAsWallClock { get; set; } = false;
+
+    /// <summary>
     /// Write min/max/null-count statistics in column chunk metadata and data page headers (the default). Files whose
     /// statistics are never used for pruning (position delete files, for instance) can leave them out.
     /// </summary>
     public bool WriteStatistics { get; set; } = true;
+
+    /// <summary>
+    /// When true, the writer writes a page index for every column chunk (parquet-format PageIndex.md): an offset index
+    /// (where each data page starts, its size and its first row) and, for columns with a defined sort order, a column
+    /// index (each page's minimum, maximum and null count), between the last row group and the footer. Readers such as
+    /// DuckDB, Spark and Trino use it to skip pages. Off by default: it changes the files written.
+    /// </summary>
+    public bool WritePageIndex { get; set; } = false;
+
+    /// <summary>
+    /// Columns to write a split block bloom filter for (parquet-format BloomFilter.md), keyed by column path as in
+    /// <see cref="ColumnEncodingHints"/>, with the false positive probability to size each chunk's filter for (0.01 is
+    /// common). Bloom filters suit high-cardinality columns looked up by equality, which bounds cannot prune; they are
+    /// not defined for BOOLEAN columns. Empty by default.
+    /// </summary>
+    public Dictionary<string, double> BloomFilters { get; } = new();
 
     /// <summary>
     /// Check the magic bytes at the start of a file as well as at its end (default). Readers over ranged storage turn

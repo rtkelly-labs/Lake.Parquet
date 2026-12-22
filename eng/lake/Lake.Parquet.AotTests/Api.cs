@@ -53,6 +53,16 @@ static class Api {
         await LargeBooleanColumnAsync();
         await SingleValueDictionaryAsync();
         await AppendWithAnotherSchemaAsync();
+        await GeometryStatisticsAsync();
+        await PageIndexAndBloomFiltersAsync();
+        await PageIndexAndBloomFiltersWrittenAsync();
+        await FooterStructuresFromOtherWritersAsync();
+        await NestedTypedColumnsAsync();
+        await DecimalExactOrRefusedAsync();
+        await WriteRangesAsync();
+        await UnknownFooterFieldsAsync();
+        await RareLayoutsAsync();
+        await NestedLayoutAsync();
         foreach(string problem in Problems) {
             Console.WriteLine("- " + problem);
         }
@@ -430,7 +440,7 @@ static class Api {
 
     /// <summary>
     /// Every logical type a column can be declared with (RawDataField), written and read back with its annotation:
-    /// ENUM, JSON, BSON, FLOAT16, GEOMETRY, GEOGRAPHY, TIME, UNKNOWN (always null).
+    /// ENUM, JSON, BSON, FLOAT16, GEOMETRY, GEOGRAPHY, TIME, UNKNOWN (always null) and Iceberg v4's FILE.
     /// </summary>
     static async Task LogicalTypesAsync() {
         var fields = new (RawDataField Field, string What)[] {
@@ -442,6 +452,7 @@ static class Api {
             (new RawDataField("geog", PMeta.Type.BYTE_ARRAY, false, new PMeta.LogicalType { GEOGRAPHY = new PMeta.GeographyType { Crs = "OGC:CRS84", Algorithm = PMeta.EdgeInterpolationAlgorithm.SPHERICAL } }), "GEOGRAPHY"),
             (new RawDataField("time", PMeta.Type.INT64, false, new PMeta.LogicalType { TIME = new PMeta.TimeType { IsAdjustedToUTC = true, Unit = new PMeta.TimeUnit { MICROS = new PMeta.MicroSeconds() } } }), "TIME"),
             (new RawDataField("unknown", PMeta.Type.INT32, true, new PMeta.LogicalType { UNKNOWN = new PMeta.NullType() }), "UNKNOWN"),
+            (new RawDataField("file", PMeta.Type.BYTE_ARRAY, false, new PMeta.LogicalType { FILE = new PMeta.FileType() }), "FILE"),
         };
         byte[] wkbPoint = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         byte[] file = await WriteAsync(new ParquetSchema(fields.Select(f => (Field)f.Field).ToArray()), new ParquetOptions(), async rg => {
@@ -453,6 +464,7 @@ static class Api {
             await rg.WriteAsync(fields[5].Field, new byte[]?[] { wkbPoint, wkbPoint });
             await rg.WriteAsync<long>(fields[6].Field, new long[] { 0, 86_399_999_999 });
             await rg.WriteAsync<int>(fields[7].Field, new int?[] { null, null });
+            await rg.WriteAsync(fields[8].Field, new byte[]?[] { [1], [2] });
         });
         await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file));
         for(int i = 0; i < fields.Length; i++) {
@@ -461,7 +473,7 @@ static class Api {
                 "ENUM" => lt?.ENUM != null, "JSON" => lt?.JSON != null, "BSON" => lt?.BSON != null, "FLOAT16" => lt?.FLOAT16 != null,
                 "GEOMETRY" => lt?.GEOMETRY?.Crs == "OGC:CRS84",
                 "GEOGRAPHY" => lt?.GEOGRAPHY is { Crs: "OGC:CRS84", Algorithm: PMeta.EdgeInterpolationAlgorithm.SPHERICAL },
-                "TIME" => lt?.TIME?.Unit?.MICROS != null, "UNKNOWN" => lt?.UNKNOWN != null, _ => false
+                "TIME" => lt?.TIME?.Unit?.MICROS != null, "UNKNOWN" => lt?.UNKNOWN != null, "FILE" => lt?.FILE != null, _ => false
             };
             Check(kept, $"logical type {fields[i].What} written and read back");
         }
@@ -680,6 +692,130 @@ static class Api {
         }
     }
 
+    /// <summary>
+    /// A GEOMETRY column as parquet-cpp (pyarrow 26) writes it: WKB points with geospatial statistics (bounding box,
+    /// geometry types) in the column chunk. Read, then appended to so that the footer is rewritten with those
+    /// statistics, and read again.
+    /// </summary>
+    static async Task GeometryStatisticsAsync() {
+        byte[] original = Resource("lake_geometry.parquet");
+        await CheckAsync(original, "GEOMETRY from parquet-cpp");
+        ParquetSchema schema;
+        await using(ParquetReader r = await ParquetReader.CreateAsync(new MemoryStream(original))) {
+            schema = r.Schema;
+        }
+        using var appended = new MemoryStream();
+        appended.Write(original);
+        await using(ParquetWriter writer = await ParquetWriter.CreateAsync(schema, appended, append: true)) {
+        }
+        await CheckAsync(appended.ToArray(), "GEOMETRY from parquet-cpp, footer rewritten by an append");
+
+        static async Task CheckAsync(byte[] file, string what) {
+            await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file));
+            PMeta.ColumnMetaData meta = reader.Metadata!.RowGroups[0].Columns[0].MetaData!;
+            PMeta.BoundingBox? box = meta.GeospatialStatistics?.Bbox;
+            Check(reader.Metadata.Schema[1].LogicalType?.GEOMETRY != null
+                && box is { Xmin: 0, Xmax: 9, Ymin: -9, Ymax: 0 } && meta.GeospatialStatistics!.GeospatialTypes is [1],
+                $"{what}: logical type and geospatial statistics ({box?.Xmin}..{box?.Xmax}, {box?.Ymin}..{box?.Ymax})");
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            var points = new byte[]?[10];
+            await rowGroup.ReadAsync(reader.Schema.GetDataFields()[0], new Memory<byte[]?>(points));
+            Check(points.Select((p, i) => p != null && p.Length == 21 && BitConverter.ToDouble(p, 5) == i && BitConverter.ToDouble(p, 13) == -i).All(ok => ok),
+                $"{what}: WKB points");
+        }
+    }
+
+    /// <summary>
+    /// The page index and bloom filters of the parquet-cpp file (lake_metadata_features.parquet): every page located
+    /// and bounded, every value of the filtered columns in their bloom filters, absent ones mostly not.
+    /// </summary>
+    static async Task PageIndexAndBloomFiltersAsync() {
+        await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(Resource("lake_metadata_features.parquet")));
+        DataField[] f = reader.Schema.GetDataFields();
+        DataField id = f.Single(x => x.Name == "id"), s = f.Single(x => x.Name == "s");
+        for(int g = 0; g < reader.RowGroupCount; g++) {
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(g);
+            int n = (int)rowGroup.RowCount;
+            PMeta.OffsetIndex? offsets = await rowGroup.ReadOffsetIndexAsync(id);
+            PMeta.ColumnIndex? index = await rowGroup.ReadColumnIndexAsync(id);
+            long?[] ids = await ReadNullableAsync<long>(rowGroup, id, n);
+            bool pages = offsets != null && index != null && offsets.PageLocations.Count == index.MinValues.Count && offsets.PageLocations.Count > 1
+                && offsets.PageLocations.Select((p, i) => {
+                    int to = i + 1 < offsets.PageLocations.Count ? (int)offsets.PageLocations[i + 1].FirstRowIndex : n;
+                    long?[] page = ids[(int)p.FirstRowIndex..to];
+                    return BitConverter.ToInt64(index.MinValues[i]) == page.Min() && BitConverter.ToInt64(index.MaxValues[i]) == page.Max();
+                }).All(ok => ok);
+            Check(pages, $"page index, row group {g}: {offsets?.PageLocations.Count} pages, bounds as the data");
+
+            BloomFilter? idFilter = await rowGroup.ReadBloomFilterAsync(id);
+            BloomFilter? sFilter = await rowGroup.ReadBloomFilterAsync(s);
+            var strings = new string?[n];
+            await rowGroup.ReadAsync(s, new Memory<string?>(strings));
+            Check(idFilter != null && sFilter != null && ids.All(v => idFilter.MightContain(v!.Value)) && strings.All(v => sFilter.MightContain(v!)),
+                $"bloom filters, row group {g}: every value present");
+            int falsePositives = Enumerable.Range(0, 1000).Count(i => idFilter!.MightContain(1_000_000L + i) || sFilter!.MightContain($"absent-{i}"));
+            Check(falsePositives < 100, $"bloom filters, row group {g}: {falsePositives} of 1000 absent values reported present");
+        }
+    }
+
+    /// <summary>A page index and bloom filters written by the library (WritePageIndex, BloomFilters), read back.</summary>
+    static async Task PageIndexAndBloomFiltersWrittenAsync() {
+        var id = new DataField<long>("id");
+        var key = new DataField<string>("key");
+        long[] ids = Enumerable.Range(0, 1000).Select(i => i * 7L).ToArray();
+        string?[] keys = Enumerable.Range(0, 1000).Select(i => (string?)$"k{i % 300}").ToArray();
+        var options = new ParquetOptions { WritePageIndex = true, MaxDataPageValues = 250 };
+        options.BloomFilters["id"] = 0.01;
+        options.BloomFilters["key"] = 0.01;
+        byte[] file = await WriteAsync(new ParquetSchema(id, key), options, async rg => {
+            await rg.WriteAsync<long>(id, ids);
+            await rg.WriteAsync(key, keys);
+        });
+        await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file));
+        using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+        DataField[] f = reader.Schema.GetDataFields();
+        PMeta.OffsetIndex? offsets = await rowGroup.ReadOffsetIndexAsync(f[0]);
+        PMeta.ColumnIndex? index = await rowGroup.ReadColumnIndexAsync(f[0]);
+        Check(offsets?.PageLocations.Select(p => p.FirstRowIndex).SequenceEqual(new long[] { 0, 250, 500, 750 }) == true
+            && index != null && Enumerable.Range(0, 4).All(p => BitConverter.ToInt64(index.MinValues[p]) == p * 250 * 7L && BitConverter.ToInt64(index.MaxValues[p]) == (p * 250 + 249) * 7L),
+            "page index written: four pages, located and bounded");
+        BloomFilter? idFilter = await rowGroup.ReadBloomFilterAsync(f[0]);
+        BloomFilter? keyFilter = await rowGroup.ReadBloomFilterAsync(f[1]);
+        Check(idFilter != null && keyFilter != null && ids.All(v => idFilter.MightContain(v)) && keys.All(v => keyFilter.MightContain(v!))
+            && Enumerable.Range(0, 1000).Count(i => idFilter.MightContain(i * 7L + 3) || keyFilter.MightContain($"x{i}")) < 60,
+            "bloom filters written: every value present, few false positives");
+    }
+
+    /// <summary>
+    /// Footer structures the library never writes itself, from files other writers wrote (apache/parquet-testing): the
+    /// IEEE 754 total order and INT96 timestamp column orders, a VARIANT group and a GEOGRAPHY column. Each is read,
+    /// then the footer is rewritten by an empty append, and each must still be there.
+    /// </summary>
+    static async Task FooterStructuresFromOtherWritersAsync() {
+        foreach((string file, Func<PMeta.FileMetaData, bool> has, string what) in new (string, Func<PMeta.FileMetaData, bool>, string)[] {
+            ("floating_orders_nan_count.parquet", m => m.ColumnOrders!.Any(o => o.IEEE_754TOTALORDER != null) && m.ColumnOrders!.Any(o => o.TYPEORDER != null), "IEEE 754 total order"),
+            ("int96_timestamp_order.parquet", m => m.ColumnOrders!.Any(o => o.INT96TIMESTAMPORDER != null), "INT96 timestamp order"),
+            ("shredded_variant_case_001.parquet", m => m.Schema.Any(se => se.LogicalType?.VARIANT != null), "VARIANT"),
+            ("geography_points.parquet", m => m.Schema.Any(se => se.LogicalType?.GEOGRAPHY?.Algorithm == PMeta.EdgeInterpolationAlgorithm.SPHERICAL), "GEOGRAPHY (spherical)"),
+        }) {
+            byte[] original = Resource(file);
+            ParquetSchema schema;
+            long rows;
+            await using(ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(original))) {
+                Check(has(reader.Metadata!), $"{what}: read from {file}");
+                schema = reader.Schema;
+                rows = reader.Metadata!.NumRows;
+            }
+            using var appended = new MemoryStream();
+            appended.Write(original);
+            await using(ParquetWriter writer = await ParquetWriter.CreateAsync(schema, appended, append: true)) {
+            }
+            await using(ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(appended.ToArray()))) {
+                Check(has(reader.Metadata!) && reader.Metadata!.NumRows == rows, $"{what}: kept when the footer is rewritten");
+            }
+        }
+    }
+
     sealed class ForwardOnlyStream(Stream inner) : Stream {
         public override bool CanRead => false;
         public override bool CanSeek => false;
@@ -691,6 +827,250 @@ static class Api {
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+    }
+
+    /// <summary>
+    /// Columns in optional structs and lists through the typed API (lake(0062)): values without nulls under an optional
+    /// struct, a list of nullable ints with its repetition levels, and lists of strings and byte arrays with a null
+    /// element and a missing list, null below the maximum definition level.
+    /// </summary>
+    static async Task NestedTypedColumnsAsync() {
+        var a = new DataField<long>("a");
+        var s = new DataField("s", typeof(string), isNullable: false);
+        var x = new DataField<int?>("x");
+        var ls = new DataField<string>("s");
+        var lb = new DataField<byte[]>("b");
+        var schema = new ParquetSchema(new StructField("st", a, s), new ListField("l", x), new ListField("ls", ls), new ListField("lb", lb));
+        // rows: [1, null, 3], [], [4], [5]
+        int?[] xs = [1, null, 3, null, 4, 5];
+        int[] xr = [0, 1, 1, 0, 0, 0];
+        // rows: ["a", null], null, ["b"], ["c"]
+        string?[] strings = ["a", null, null, "b", "c"];
+        byte[]?[] bytes = [[1], null, null, [2, 3], []];
+        int[] sr = [0, 1, 0, 0, 0];
+        byte[] file = await WriteAsync(schema, new ParquetOptions(), async rg => {
+            await rg.WriteAsync<long>(a, new long[] { 7, 8, 9, 10 });
+            await rg.WriteAsync(s, new[] { "w", "x", "y", "z" });
+            await rg.WriteAsync<int>(x, xs, xr);
+            await rg.WriteAsync(ls, strings, sr);
+            await rg.WriteAsync(lb, bytes, sr);
+        });
+
+        await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file));
+        using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+        DataField[] f = reader.Schema.GetDataFields();
+        Check(rowGroup.RowCount == 4, $"nested: row count {rowGroup.RowCount}");
+        Check(SequenceEqual(await ReadNullableAsync<long>(rowGroup, f[0], 4), new long?[] { 7, 8, 9, 10 }), "nested: long under an optional struct");
+        var readS = new string?[4];
+        await rowGroup.ReadAsync(f[1], new Memory<string?>(readS));
+        Check(SequenceEqual(readS, new[] { "w", "x", "y", "z" }), "nested: required string under an optional struct");
+        var readX = new int?[6];
+        int[] readXr = new int[6];
+        await rowGroup.ReadAsync<int>(f[2], new Memory<int?>(readX), readXr);
+        Check(SequenceEqual(readX, xs) && SequenceEqual(readXr, xr), "nested: list of int? with repetition levels");
+        var readLs = new string?[5];
+        int[] readLsr = new int[5];
+        await rowGroup.ReadAsync(f[3], new Memory<string?>(readLs), readLsr);
+        Check(SequenceEqual(readLs, strings) && SequenceEqual(readLsr, sr), "nested: list of strings, null element and null list");
+        var readLb = new byte[]?[5];
+        int[] readLbr = new int[5];
+        await rowGroup.ReadAsync(f[4], new Memory<byte[]?>(readLb), readLbr);
+        Check(readLb.Zip(bytes).All(p => p.First == null ? p.Second == null : p.Second != null && p.First.SequenceEqual(p.Second)) && SequenceEqual(readLbr, sr),
+            "nested: list of byte arrays, null element and null list");
+    }
+
+    /// <summary>
+    /// A DECIMAL read as System.Decimal is exact or refused (lake(0061)): pyarrow's decimal128(38,9) values that fit read
+    /// exactly, one beyond decimal is refused naming UseBigDecimal, and a 38-digit value is refused rather than rounded.
+    /// </summary>
+    static async Task DecimalExactOrRefusedAsync() {
+        byte[] file = Resource("lake_decimal_38_9.parquet");
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file))) {
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            Check(SequenceEqual(await ReadNullableAsync<decimal>(rowGroup, reader.Schema.FindDataField("d38_fits"), 5),
+                new decimal?[] { 1234567890123456789.123456789m, -0.000000001m, null, -1234567890123456789.123456789m, 0m }), "decimal(38,9) from pyarrow, exactly");
+            try {
+                await ReadNullableAsync<decimal>(rowGroup, reader.Schema.FindDataField("d38"), 5);
+                Check(false, "decimal(38,9) beyond decimal: read");
+            } catch(OverflowException e) {
+                Check(e.Message.Contains(nameof(ParquetOptions.UseBigDecimal), StringComparison.Ordinal), "decimal(38,9) beyond decimal: refused, naming UseBigDecimal");
+            }
+        }
+
+        var big = new BigDecimalDataField("d", 38, 9);
+        var value = new BigDecimal(System.Numerics.BigInteger.Parse("12345678901234567890123456789123456789"), 38, 9);
+        byte[] written = await WriteAsync(new ParquetSchema(big), new ParquetOptions(), rg => rg.WriteAsync<BigDecimal>(big, new[] { value }));
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(written))) {
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            try {
+                await ReadAsync<decimal>(rowGroup, reader.Schema.GetDataFields()[0], 1);
+                Check(false, "decimal(38,9) with 38 digits: rounded");
+            } catch(OverflowException) {
+                Check(true, "decimal(38,9) with 38 digits: refused");
+            }
+        }
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(written), new ParquetOptions { UseBigDecimal = true })) {
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            BigDecimal[] read = await ReadAsync<BigDecimal>(rowGroup, reader.Schema.GetDataFields()[0], 1);
+            Check(read[0].UnscaledValue == value.UnscaledValue, "decimal(38,9) with 38 digits: exact as BigDecimal");
+        }
+    }
+
+    /// <summary>
+    /// What a write refuses rather than changing (lake(0064), lake(0065)), and the default DECIMAL a bare
+    /// DataField&lt;decimal&gt; writes: FIXED_LEN_BYTE_ARRAY(16), DECIMAL(38, 18).
+    /// </summary>
+    static async Task WriteRangesAsync() {
+        var nanos = new DateTimeDataField("t", DateTimeFormat.Timestamp, unit: DateTimeTimeUnit.Nanos);
+        try {
+            await WriteAsync(new ParquetSchema(nanos), new ParquetOptions(), rg => rg.WriteAsync<DateTime>(nanos, new[] { new DateTime(1600, 1, 1, 0, 0, 0, DateTimeKind.Utc) }));
+            Check(false, "TIMESTAMP(NANOS) of 1600-01-01: written");
+        } catch(ArgumentOutOfRangeException) {
+            Check(true, "TIMESTAMP(NANOS) of 1600-01-01: refused");
+        }
+        DateTime edge = new(2262, 4, 11, 23, 47, 16, DateTimeKind.Utc);
+        byte[] edgeFile = await WriteAsync(new ParquetSchema(nanos), new ParquetOptions(), rg => rg.WriteAsync<DateTime>(nanos, new[] { edge }));
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(edgeFile))) {
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            Check((await ReadAsync<DateTime>(rowGroup, reader.Schema.GetDataFields()[0], 1))[0] == edge, "TIMESTAMP(NANOS) of its last second round-trips");
+        }
+
+        foreach((int precision, int scale, decimal value) in new[] { (5, 2, 12345.6m), (12, 2, 12345678901m), (20, 2, 1e18m) }) {
+            var field = new DecimalDataField("d", precision, scale);
+            try {
+                await WriteAsync(new ParquetSchema(field), new ParquetOptions(), rg => rg.WriteAsync<decimal>(field, new[] { value }));
+                Check(false, $"decimal({precision},{scale}) of {value}: written");
+            } catch(ParquetException) {
+                Check(true, $"decimal({precision},{scale}) of {value}: refused");
+            }
+        }
+
+        var bare = new DataField<decimal>("d");
+        byte[] file = await WriteAsync(new ParquetSchema(bare), new ParquetOptions(), rg => rg.WriteAsync<decimal>(bare, new[] { 1.5m, -79228162514.264337593543950335m }));
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file))) {
+            PMeta.SchemaElement se = reader.Metadata!.Schema[1];
+            Check(se.Type == PMeta.Type.FIXED_LEN_BYTE_ARRAY && se.TypeLength == 16 && se.LogicalType?.DECIMAL is { Precision: 38, Scale: 18 },
+                $"bare DataField<decimal>: {se.Type}({se.TypeLength}) DECIMAL({se.LogicalType?.DECIMAL?.Precision},{se.LogicalType?.DECIMAL?.Scale})");
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            Check(SequenceEqual(await ReadAsync<decimal>(rowGroup, reader.Schema.GetDataFields()[0], 2), new[] { 1.5m, -79228162514.264337593543950335m }), "bare DataField<decimal>: values");
+        }
+    }
+
+    /// <summary>
+    /// A footer with fields the library does not know, of every Thrift compact type, nested structs, sets and maps
+    /// among them (lake(0067)), reads as pyarrow reads it: as a writer on a newer parquet-format would leave it.
+    /// </summary>
+    static async Task UnknownFooterFieldsAsync() {
+        try {
+            await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(Resource("lake_unknown_footer_fields.parquet")));
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            DataField[] f = reader.Schema.GetDataFields();
+            var s = new string?[3];
+            await rowGroup.ReadAsync(f[1], new Memory<string?>(s));
+            Check(SequenceEqual(await ReadNullableAsync<long>(rowGroup, f[0], 3), new long?[] { 1, 2, 3 }) && SequenceEqual(s, new[] { "a", null, "c" }),
+                "footer with unknown fields of every type: values");
+        } catch(Exception e) {
+            Check(false, $"footer with unknown fields of every type: {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Layouts the generator does not produce: a DECIMAL on BYTE_ARRAY (written by HVR, upstream's fixture), read as
+    /// decimal and as BigDecimal; chunks of nulls only, whose statistics have no bounds (lake(0069)), for integer, decimal, binary,
+    /// BigDecimal and INTERVAL columns; and decimal columns longer than the encoder's buffer.
+    /// </summary>
+    static async Task RareLayoutsAsync() {
+        byte[] hvr = Resource("byte_array_decimal.parquet");
+        decimal[] expected = Enumerable.Range(1, 24).Select(i => (decimal)i).ToArray();
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(hvr))) {
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            Check(SequenceEqual(await ReadNullableAsync<decimal>(rowGroup, reader.Schema.GetDataFields()[0], 24), expected.Select(d => (decimal?)d)), "DECIMAL(4,2) on BYTE_ARRAY as decimal");
+        }
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(hvr), new ParquetOptions { UseBigDecimal = true })) {
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            BigDecimal?[] read = await ReadNullableAsync<BigDecimal>(rowGroup, reader.Schema.GetDataFields()[0], 24);
+            Check(read.Select(b => b!.Value.UnscaledValue).SequenceEqual(expected.Select(d => new System.Numerics.BigInteger(d * 100))), "DECIMAL(4,2) on BYTE_ARRAY as BigDecimal");
+        }
+
+        await NullsOnlyAsync<int>(new DataField<int?>("i32"));
+        await NullsOnlyAsync<uint>(new DataField<uint?>("u32"));
+        await NullsOnlyAsync<decimal>(new DecimalDataField("d18", 18, 2, isNullable: true));
+        await NullsOnlyAsync<ulong>(new DataField<ulong?>("u64"));
+        await NullsOnlyAsync<BigDecimal>(new BigDecimalDataField("big", 38, 4, isNullable: true), new ParquetOptions { UseBigDecimal = true });
+        await NullsOnlyAsync<Interval>(new DataField<Interval?>("interval"));
+        var bin = new DataField<byte[]>("bin");
+        byte[] binFile = await WriteAsync(new ParquetSchema(bin), new ParquetOptions(), rg => rg.WriteAsync(bin, new byte[]?[] { null, null }));
+        await using(ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(binFile))) {
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            DataColumnStatistics? stats = rowGroup.GetStatistics(reader.Schema.GetDataFields()[0]);
+            Check(stats is { NullCount: 2, MinValue: null, MaxValue: null }, "byte[] of nulls only: statistics without bounds");
+        }
+
+        foreach(int precision in new[] { 9, 18 }) {
+            var field = new DecimalDataField("d", precision, 2);
+            decimal[] many = Enumerable.Range(0, 100_000).Select(i => (i - 50_000) * 1.25m).ToArray();
+            byte[] file = await WriteAsync(new ParquetSchema(field), new ParquetOptions { CompressionMethod = CompressionMethod.None }, rg => rg.WriteAsync<decimal>(field, many));
+            await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file));
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            Check(SequenceEqual(await ReadAsync<decimal>(rowGroup, reader.Schema.GetDataFields()[0], many.Length), many), $"decimal({precision},2), 100,000 values");
+        }
+
+        static async Task NullsOnlyAsync<T>(DataField field, ParquetOptions? readOptions = null) where T : struct {
+            byte[] file = await WriteAsync(new ParquetSchema(field), new ParquetOptions(), rg => rg.WriteAsync<T>(field, new T?[] { null, null, null }));
+            await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file), readOptions);
+            using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+            DataField read = reader.Schema.GetDataFields()[0];
+            DataColumnStatistics? stats = rowGroup.GetStatistics(read);
+            Check(stats is { NullCount: 3, MinValue: null, MaxValue: null } && (await ReadNullableAsync<T>(rowGroup, read, 3)).All(v => v == null),
+                $"{typeof(T).Name} of nulls only: values and statistics without bounds");
+        }
+    }
+
+    /// <summary>
+    /// NestedLayout (lake(0079)) on pyarrow's file of deep nesting: every leaf's levels give a layout whose levels are
+    /// the file's again, and a list of lists of nullable ints assembles from offsets and packed values alone.
+    /// </summary>
+    static async Task NestedLayoutAsync() {
+        await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(Resource("lake_nested_layout.parquet")));
+        using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
+        foreach(DataField field in reader.Schema.GetDataFields()) {
+            int entries = (int)rowGroup.GetMetadata(field)!.MetaData!.NumValues;
+            int[] def = new int[entries], rep = new int[entries];
+            Memory<int>? defs = field.MaxDefinitionLevel > 0 ? new Memory<int>(def) : (Memory<int>?)null;
+            Memory<int>? reps = field.MaxRepetitionLevel > 0 ? new Memory<int>(rep) : (Memory<int>?)null;
+            if(field.ClrType == typeof(int))
+                await rowGroup.ReadRawAsync<int>(field, new int[entries], defs, reps);
+            else if(field.ClrType == typeof(long))
+                await rowGroup.ReadRawAsync<long>(field, new long[entries], defs, reps);
+            else
+                await rowGroup.ReadRawAsync<ReadOnlyMemory<char>>(field, new ReadOnlyMemory<char>[entries], defs, reps);
+            NestedLayout layout = NestedLayout.FromLevels(reader.Schema, field, def, rep, entries);
+            (int[] d, int[] r) = layout.ToLevels(reader.Schema, field);
+            Check(layout.SlotCounts[0] == 7 && (field.MaxDefinitionLevel == 0 || SequenceEqual(d, def)) && (field.MaxRepetitionLevel == 0 || SequenceEqual(r, rep)),
+                $"nested layout of {field.Path}: levels round-trip");
+        }
+
+        DataField ll = reader.Schema.GetDataFields()[0];
+        int n = (int)rowGroup.GetMetadata(ll)!.MetaData!.NumValues;
+        int[] packed = new int[n], lldef = new int[n], llrep = new int[n];
+        await rowGroup.ReadRawAsync<int>(ll, packed, lldef, llrep);
+        NestedLayout l = NestedLayout.FromLevels(reader.Schema, ll, lldef, llrep, n);
+        var rows = new List<string>();
+        int next = 0;
+        for(int row = 0; row < l.SlotCounts[0]; row++) {
+            if(!l.Validity[0].IsValid[row]) { rows.Add("null"); continue; }
+            var outer = new List<string>();
+            for(int i = l.Offsets[0][row]; i < l.Offsets[0][row + 1]; i++) {
+                if(!l.Validity[1].IsValid[i]) { outer.Add("null"); continue; }
+                var inner = new List<string>();
+                for(int j = l.Offsets[1][i]; j < l.Offsets[1][i + 1]; j++)
+                    inner.Add(l.Validity[2].IsValid[j] ? packed[next++].ToString(System.Globalization.CultureInfo.InvariantCulture) : "null");
+                outer.Add("[" + string.Join(",", inner) + "]");
+            }
+            rows.Add("[" + string.Join(",", outer) + "]");
+        }
+        Check(string.Join(" ", rows) == "[[1,2],[3]] [] null [[null],[]] [[4]] [null,[5,6,7]] [[]]" && next == l.ValueCount,
+            $"nested layout: a list of lists assembles from offsets ({string.Join(" ", rows)})");
     }
 
     static async Task<T[]> ReadAsync<T>(ParquetRowGroupReader rowGroup, DataField field, int n) where T : struct {
