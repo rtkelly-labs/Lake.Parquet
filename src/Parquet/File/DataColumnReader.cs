@@ -137,12 +137,33 @@ class DataColumnReader {
         //Dictionary page format: the entries in the dictionary - in dictionary order - using the plain encoding.
         using IMemoryOwner<byte> bytes = await ReadPageDataAsync(ph);
 
+        // the dictionary is sized by its count
+        CheckPlainLength(ph.DictionaryPageHeader!.NumValues, bytes.Memory.Length);
+
         // Dictionary should not contain null values
-        Span<T> dictionary = rc.AllocateDictionary(ph.DictionaryPageHeader!.NumValues);
+        Span<T> dictionary = rc.AllocateDictionary(ph.DictionaryPageHeader.NumValues);
 
         ParquetPlainEncoder.Decode(dictionary, ph.DictionaryPageHeader.NumValues,
                _schemaElement!, bytes.Memory.Span, out int dictionaryOffset);
+        // entries not decoded would be whatever the pooled buffer held
+        if(dictionaryOffset != ph.DictionaryPageHeader.NumValues)
+            throw new ParquetException($"column '{_dataField.Path}': dictionary page holds {dictionaryOffset} of the {ph.DictionaryPageHeader.NumValues} values it claims, file is corrupt");
     }
+
+    /// <summary>PLAIN values take at least their physical width each; the fixed-width decoders copy what is there and report all.</summary>
+    private void CheckPlainLength(int count, int length) {
+        if(count < 0 || count * MinPlainBits(_schemaElement!) > length * 8L)
+            throw new ParquetException($"column '{_dataField.Path}': page of {length} bytes claims {count} PLAIN values, file is corrupt");
+    }
+
+    /// <summary>The fewest bits a PLAIN value of this physical type takes: BOOLEAN one, BYTE_ARRAY its length prefix.</summary>
+    private static long MinPlainBits(SchemaElement se) => se.Type switch {
+        Meta.Type.INT32 or Meta.Type.FLOAT or Meta.Type.BYTE_ARRAY => 32,
+        Meta.Type.INT64 or Meta.Type.DOUBLE => 64,
+        Meta.Type.INT96 => 96,
+        Meta.Type.FIXED_LEN_BYTE_ARRAY => Math.Max(1, (se.TypeLength ?? 0) * 8L),
+        _ => 1
+    };
 
     private long GetFileOffset() =>
         // get the minimum offset, we'll just read pages in sequence as DictionaryPageOffset/Data_page_offset are not reliable
@@ -166,6 +187,7 @@ class DataColumnReader {
         int dataUsed = 0;
         int allValueCount = (int)_thriftColumnChunk.MetaData!.NumValues;
         int pageValueCount = ph.DataPageHeader.NumValues;
+        CheckPageValueCount(pageValueCount, allValueCount, rc);
 
         if(_dataField.MaxRepetitionLevel > 0) {
             int levelsRead = ReadLevels(
@@ -219,6 +241,7 @@ class DataColumnReader {
         if(repLength < 0 || defLength < 0 || (long)repLength + defLength > Math.Min(pageMemory.Length, ph.UncompressedPageSize))
             throw new ParquetException($"column '{_dataField.Path}': level lengths {repLength} and {defLength} do not fit in the page, file is corrupt");
         int dataUsed = repLength + defLength;
+        CheckPageValueCount(ph.DataPageHeaderV2.NumValues, maxValues, rc);
 
         if(_dataField.MaxRepetitionLevel > 0) {
             int levelsRead = ReadLevels(pageMemory.Span.Slice(0, repLength),
@@ -238,6 +261,8 @@ class DataColumnReader {
 
         // values present: NumNulls counts every level below the maximum (empty and null lists too)
         int maxReadCount = ph.DataPageHeaderV2.NumValues - (_dataField.MaxDefinitionLevel > 0 ? nulls : ph.DataPageHeaderV2.NumNulls);
+        if(maxReadCount < 0 || maxReadCount > ph.DataPageHeaderV2.NumValues)
+            throw new ParquetException($"column '{_dataField.Path}': page has {ph.DataPageHeaderV2.NumValues} values and {ph.DataPageHeaderV2.NumNulls} nulls, file is corrupt");
 
         if(ph.DataPageHeaderV2.IsCompressed == false || _thriftColumnChunk.MetaData!.Codec == CompressionCodec.UNCOMPRESSED) {
             ReadColumn(pageMemory.Span.Slice(dataUsed), ph.DataPageHeaderV2.Encoding, maxValues, maxReadCount, rc);
@@ -258,6 +283,12 @@ class DataColumnReader {
             rc);
     }
 
+    /// <summary>A page's values are read into the column's buffers, which hold the column chunk's values.</summary>
+    private void CheckPageValueCount<T>(int pageValueCount, long chunkValueCount, ReadingColumn<T> rc) where T : struct {
+        if(pageValueCount < 0 || pageValueCount > chunkValueCount - rc.ValuesRead)
+            throw new ParquetException($"column '{_dataField.Path}': page has {pageValueCount} values, but only {chunkValueCount - rc.ValuesRead} of the column chunk's {chunkValueCount} are left, file is corrupt");
+    }
+
     private int ReadLevels(Span<byte> s, int maxLevel,
         Span<int> dest,
         int pageSize,
@@ -265,17 +296,23 @@ class DataColumnReader {
 
         int bitWidth = maxLevel.GetBitWidth();
 
-        return RleBitpackedHybridEncoder.Decode(s, bitWidth, length, out usedLength, dest, pageSize);
+        int read = RleBitpackedHybridEncoder.Decode(s, bitWidth, length, out usedLength, dest, pageSize);
+        if(read < pageSize)
+            throw new ParquetException($"column '{_dataField.Path}': page has {read} levels for {pageSize} values, file is corrupt");
+        return read;
     }
 
     private void ReadColumn<T>(Span<byte> src,
         Encoding encoding, long totalValuesInChunk, int totalValuesInPage,
         ReadingColumn<T> rc)
         where T : struct {
+        int valuesBefore = rc.DefinedValuesRead;
+
         //dictionary encoding uses RLE to encode data
 
         switch(encoding) {
             case Encoding.PLAIN: { // 0
+                    CheckPlainLength(totalValuesInPage, src.Length);
                     ParquetPlainEncoder.Decode(rc.ValuesToReadInto,
                         totalValuesInPage,
                         _schemaElement!, src, out int read);
@@ -354,6 +391,10 @@ class DataColumnReader {
             default:
                 throw new ParquetException($"encoding {encoding} is not supported.");
         }
+
+        // definition levels complete an optional column's read, so values not decoded would be left as the buffer held them
+        if(rc.DefinedValuesRead - valuesBefore < totalValuesInPage)
+            throw new ParquetException($"column '{_dataField.Path}': page holds {rc.DefinedValuesRead - valuesBefore} of the {totalValuesInPage} values it claims, file is corrupt");
     }
 
     /// <summary>
@@ -364,6 +405,7 @@ class DataColumnReader {
     /// </summary>
     private void ReadThroughPlain<T>(Span<byte> src, Encoding encoding, int count, ReadingColumn<T> rc) where T : struct {
         byte[] plain = TranscodeToPlain(src, encoding, count);
+        CheckPlainLength(count, plain.Length);
         ParquetPlainEncoder.Decode(rc.ValuesToReadInto, count, _schemaElement!, plain, out int read);
         rc.MarkValuesRead(read);
     }
@@ -373,20 +415,20 @@ class DataColumnReader {
             case Meta.Type.INT32: {
                     int[] values = new int[count];
                     if(encoding == Encoding.DELTA_BINARY_PACKED) {
-                        DeltaBinaryPackedEncoder.Decode<int>(src, values, count, out _);
+                        count = DeltaBinaryPackedEncoder.Decode<int>(src, values, count, out _);
                     } else {
                         ByteStreamSplitEncoder.Decode<int>(src, values);
                     }
-                    return MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
+                    return MemoryMarshal.AsBytes(values.AsSpan(0, count)).ToArray();
                 }
             case Meta.Type.INT64: {
                     long[] values = new long[count];
                     if(encoding == Encoding.DELTA_BINARY_PACKED) {
-                        DeltaBinaryPackedEncoder.Decode<long>(src, values, count, out _);
+                        count = DeltaBinaryPackedEncoder.Decode<long>(src, values, count, out _);
                     } else {
                         ByteStreamSplitEncoder.Decode<long>(src, values);
                     }
-                    return MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
+                    return MemoryMarshal.AsBytes(values.AsSpan(0, count)).ToArray();
                 }
             case Meta.Type.FIXED_LEN_BYTE_ARRAY when encoding == Encoding.BYTE_STREAM_SPLIT: {
                     // stream j holds byte j of every value
