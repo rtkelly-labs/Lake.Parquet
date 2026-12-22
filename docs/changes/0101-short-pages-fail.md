@@ -36,8 +36,9 @@ decoded with the rest of a rented, uncleared `ArrayPool` buffer standing in for 
     output by the frame); a negative LZ4 result is an `InvalidDataException`. Slicing, not failing, keeps files whose
     `uncompressed_page_size` overstates the page readable, as upstream's gzip path intends.
 - **Review:** `MemoryOwner<T>.Slice` transfers ownership (the existing gzip comment), so the sliced owner is the one to
-  dispose. The decoders still trust the counts in the page header; a page that is now shorter than its values fails in
-  the decoder (F9), deterministically, instead of reading stale bytes.
+  dispose. The decoders still trust the counts in the page header. A page that is now shorter than its values fails
+  in most of them (F9), deterministically, instead of reading stale bytes. A PLAIN page of fixed-width values does not
+  fail: the values it lacks stay as the caller's buffer held them. [0104](0104-decoder-bounds-checks.md) checks that.
 
 ## Evaluation
 
