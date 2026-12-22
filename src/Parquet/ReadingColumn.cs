@@ -51,6 +51,8 @@ class ReadingColumn<T> : IDisposable where T : struct {
         ? _definitionOffset
         : _definedDataCount;
 
+    public int DefinedValuesRead => _definedDataCount;
+
     public void MarkValuesRead(int count) {
         _definedDataCount += count;
     }
