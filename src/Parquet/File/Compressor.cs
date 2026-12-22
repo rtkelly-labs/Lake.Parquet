@@ -46,12 +46,8 @@ class DefaultCompressor : ICompressor {
         if(source.Length - source.Position < destinationLength)
             throw new EndOfStreamException($"page has {source.Length - source.Position} bytes, but its header declares {destinationLength}. File is most likely truncated or corrupt.");
         var r = MemoryOwner<byte>.Allocate(destinationLength);
-        int copied = await source.CopyToAsync(r.Memory);
-        if(copied < destinationLength) {
-            // the rest of the rented buffer is not this page's data
-            r.Dispose();
-            throw new EndOfStreamException($"page has {copied} bytes, but its header declares {destinationLength}. File is most likely truncated or corrupt.");
-        }
+        // all of it: what is not read of a rented buffer is not this page's data
+        await source.ReadExactlyAsync(r.Memory);
         return r;
 
     }
