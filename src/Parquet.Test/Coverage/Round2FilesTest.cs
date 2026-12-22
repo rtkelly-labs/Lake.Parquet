@@ -276,7 +276,7 @@ public class Round2FilesTest {
     [Fact]
     public async Task A_page_of_an_unknown_type_is_refused() {
         byte[] file = await RewritePageAsync(await PlainIdsAsync(), false, ph => ph.Type = PageType.INDEX_PAGE);
-        await Assert.ThrowsAsync<NotSupportedException>(() => ReadIdsAsync(file));
+        await Assert.ThrowsAsync<ParquetException>(() => ReadIdsAsync(file));
     }
 
     [Fact]
@@ -306,7 +306,7 @@ public class Round2FilesTest {
         });
         await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(twice));
         using ParquetRowGroupReader rowGroup = reader.OpenRowGroupReader(0);
-        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        await Assert.ThrowsAsync<ParquetException>(async () =>
             await rowGroup.ReadAsync(reader.Schema.GetDataFields()[0], new Memory<string?>(new string?[4])));
     }
 
