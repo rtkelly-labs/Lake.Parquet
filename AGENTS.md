@@ -63,7 +63,8 @@ that can be done mechanically:
 
 ## Commands
 
-.NET via `dotnet` (SDKs 8 and 10). Python with `pyarrow` and `pandas` for the Arrow interop tests.
+.NET via `dotnet` (SDKs 8 and 10). Python with `pyarrow` and `pandas` for the Arrow interop tests, and
+Java 17 for the parquet-mr ones (its Hadoop fails on 23 and later).
 
 ```bash
 git update-ref refs/remotes/upstream/master 658e1caf   # upstream is gone; the stack's base (docs/changes/0001)
