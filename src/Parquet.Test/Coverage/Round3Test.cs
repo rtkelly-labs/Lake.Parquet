@@ -172,14 +172,14 @@ public class Round3Test {
     public async Task A_repeated_group_with_no_children_is_refused() {
         // an implicit list (a repeated group outside LIST and MAP) must hold an element
         byte[] file = SchemaOnlyFile(new SchemaElement { Name = "r", RepetitionType = FieldRepetitionType.REPEATED, NumChildren = 0 });
-        await Assert.ThrowsAsync<IndexOutOfRangeException>(() => SchemaOfAsync(file));
+        await Assert.ThrowsAsync<ParquetException>(() => SchemaOfAsync(file));
     }
 
     [Fact]
     public async Task A_physical_type_this_library_does_not_know_is_refused() {
         byte[] file = SchemaOnlyFile(new SchemaElement { Name = "x", Type = (Type)42, RepetitionType = FieldRepetitionType.REQUIRED });
-        NotSupportedException e = await Assert.ThrowsAsync<NotSupportedException>(() => SchemaOfAsync(file));
-        Assert.Contains("unsupported type", e.Message);
+        ParquetException e = await Assert.ThrowsAsync<ParquetException>(() => SchemaOfAsync(file));
+        Assert.Contains("unknown physical type", e.Message);
     }
 
     [Fact]

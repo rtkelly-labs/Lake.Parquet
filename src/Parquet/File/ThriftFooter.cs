@@ -269,9 +269,15 @@ class ThriftFooter {
         SchemaElement tse = _fileMeta.Schema[si++];
         var container = new List<Field>();
 
-        CreateModelSchema(null, container, tse.NumChildren ?? 0, ref si, formatOptions);
+        // the schema's own checks (a decimal's scale and precision, at least one field, a map's two children) reject what the
+        // file says
+        try {
+            CreateModelSchema(null, container, tse.NumChildren ?? 0, ref si, formatOptions);
 
-        return new ParquetSchema(container);
+            return new ParquetSchema(container);
+        } catch(Exception e) when(e is ArgumentException or IndexOutOfRangeException or InvalidOperationException) {
+            throw new ParquetException($"the file's schema is invalid: {e.Message}", e);
+        }
     }
 
     private void CreateModelSchema(FieldPath? path, IList<Field> container, int childCount, ref int si, ParquetOptions formatOptions) {
@@ -353,6 +359,8 @@ class ThriftFooter {
         }
 
         public ThriftSchemaTree(List<SchemaElement> schema) {
+            if(schema.Count == 0)
+                throw new ParquetException("the file's schema is empty, file is corrupt");
             root = new Node { element = schema[0] };
             int i = 1;
 
@@ -406,14 +414,21 @@ class ThriftFooter {
             return null;
         }
 
-        private void BuildSchema(Node parent, List<SchemaElement> schema, int count, ref int i) {
+        // building the tree and the model schema recurses, and a stack overflow ends the process
+        private const int MaxDepth = 256;
+
+        private void BuildSchema(Node parent, List<SchemaElement> schema, int count, ref int i, int depth = 1) {
+            if(depth > MaxDepth)
+                throw new ParquetException($"the file's schema nests more than {MaxDepth} levels, file is corrupt");
             parent.children = new List<Node>();
             for(int ic = 0; ic < count; ic++) {
+                if(i >= schema.Count)
+                    throw new ParquetException($"schema element '{parent.element?.Name}' has more children than the schema has elements, file is corrupt");
                 SchemaElement child = schema[i++];
                 var node = new Node { element = child, parent = parent };
                 parent.children.Add(node);
                 if(child.NumChildren > 0) {
-                    BuildSchema(node, schema, child.NumChildren ?? 0, ref i);
+                    BuildSchema(node, schema, child.NumChildren ?? 0, ref i, depth + 1);
                 }
             }
         }
