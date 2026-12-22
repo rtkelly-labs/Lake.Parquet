@@ -10,7 +10,7 @@ depends_on: []
 ## What and why
 
 Everything that makes this repository a fork that publishes `Lake.Parquet`, without changing any
-upstream file. It is the bottom commit of the stack, so every change is rebased on top of it.
+upstream file but `LICENSE`, which gains a copyright line for the fork's changes. It is the bottom commit of the stack, so every change is rebased on top of it.
 
 - `README.md`, `docs/vision.md`, `AGENTS.md` and `AI_POLICY.md` at the top level, crediting upstream.
 - `docs/maintaining.md`: the guide to the structure, rebaselining onto upstream and re-basing every

@@ -15,8 +15,8 @@ choice.
 
 ## Attribution and licence
 
-Parquet.Net is MIT licensed. [`LICENSE`](LICENSE) is upstream's, unchanged, with upstream's
-copyright, and it ships inside the `Lake.Parquet` package. The package's authors field credits
+Parquet.Net is MIT licensed. [`LICENSE`](LICENSE) is upstream's, with upstream's
+copyright and a second line for the fork's changes, and it ships inside the `Lake.Parquet` package. The package's authors field credits
 upstream first. Upstream's own documentation is in [`docs/README.md`](docs/README.md) and applies to
 Lake.Parquet unchanged apart from the namespace.
 
