@@ -72,4 +72,22 @@ public class ThriftEndOfStreamTest {
         Exception? error = RunWithTimeout(() => FileMetaData.Read(new ThriftCompactProtocolReader(new MemoryStream(footer))));
         Assert.IsType<ThriftProtocolException>(error);
     }
+
+    [Theory]
+    [InlineData(0x29, 0xFC)] // schema, a list of 2^31 - 1 structs
+    [InlineData(0x68)]       // created_by, a string of 2^31 - 1 bytes
+    public void A_length_longer_than_the_stream_allocates_nothing(params int[] header) {
+        byte[] footer = [.. Array.ConvertAll(header, b => (byte)b), 0xFF, 0xFF, 0xFF, 0xFF, 0x07];
+        long allocated = 0;
+        Exception? error = RunWithTimeout(() => {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            try {
+                FileMetaData.Read(new ThriftCompactProtocolReader(new MemoryStream(footer)));
+            } finally {
+                allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+        });
+        Assert.IsAssignableFrom<IOException>(error);
+        Assert.InRange(allocated, 0, 1 << 20);
+    }
 }

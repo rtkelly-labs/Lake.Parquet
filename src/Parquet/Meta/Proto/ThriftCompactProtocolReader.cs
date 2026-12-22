@@ -183,6 +183,7 @@ class ThriftCompactProtocolReader {
         int size = (sizeAndType >> 4) & 0x0f;
         if(size == 15) {
             size = (int)ReadVarInt32();
+            _inputStream.CheckHolds(size); // an element takes at least a byte
         }
         elementType = (CompactType)(byte)(sizeAndType & 0x0f);
         return size;
