@@ -10,8 +10,14 @@ static class StatsCompute {
         if(stats == null)
             return;
 
-        if(typeof(T) == typeof(float) || typeof(T) == typeof(double)) {
+        if(typeof(T) == typeof(float) || typeof(T) == typeof(double) || typeof(T) == typeof(Half)) {
             ComputeFloating(data, stats);
+            return;
+        }
+
+        // a chunk of nulls only has no bounds: zeros would claim the column holds 0
+        if(data.IsEmpty) {
+            stats.MinValue = stats.MaxValue = null;
             return;
         }
 
