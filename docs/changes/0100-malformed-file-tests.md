@@ -2,7 +2,7 @@
 title: "Malformed-file tests for the decoder"
 kind: addition
 status: fork-only
-depends_on: [0002, 0003, 0004, 0005, 0006, 0007, 0008, 0009, 0010, 0011, 0012, 0013, 0014, 0015, 0016, 0017, 0018, 0019, 0020, 0021, 0022, 0023, 0024, 0025, 0026, 0027, 0028, 0029, 0030, 0031, 0034, 0035, 0036, 0037, 0038, 0039, 0040, 0041, 0043, 0047, 0049, 0052, 0053, 0055]
+depends_on: [0002, 0003, 0004, 0005, 0006, 0007, 0008, 0009, 0010, 0011, 0012, 0013, 0014, 0015, 0016, 0017, 0018, 0019, 0020, 0021, 0022, 0023, 0024, 0025, 0026, 0027, 0028, 0029, 0030, 0031, 0034, 0035, 0036, 0037, 0038, 0039, 0040, 0041, 0043, 0047, 0049, 0052, 0053, 0055, 0067]
 ---
 
 # 0100 Malformed-file tests for the decoder
@@ -122,7 +122,7 @@ candidate fix of its own, to be made as a separate change that upstream could ta
 | `v2.compressed=false` | `is_compressed` = false | a data page v2 |
 
 - **Known findings:** `data/malformed/known.tsv` lists the cases that fail (714 on `lake(0042)`: 713
-  findings and the hang; 715 on `lake(0055)`, see Evaluation), with what each does instead and
+  findings and the hang; 715 on `lake(0055)` and 714 on `lake(0089)`, see Evaluation), with what each does instead and
   the library frame it fails in. They are run by `Known_findings_fail_the_same_way`, which passes while a case fails
   the same way or once it reads cleanly (then it should be taken off the list), and fails if it starts failing
   differently. A case may list alternatives (`a|b`, where .NET 8 and .NET 10 differ) or `any` (the outcome depends
@@ -161,7 +161,13 @@ candidate fix of its own, to be made as a separate change that upstream could ta
   2, so the page decodes stale pooled bytes (F7). It read cleanly in eight runs and failed in one full-suite run on
   net8.0 (`ArgumentOutOfRangeException` in `RleBitpackedHybridEncoder.Decode`), with whatever the other tests left in
   the shared pool; it was as order-dependent before the rebase. The list has 715 cases here.
-- **The whole suite** (`dotnet test src/Parquet.Test/Parquet.Test.csproj`): net10.0 and net8.0 each 2,813 passed (on `lake(0055)`),
+  On `lake(0089)` the list has 714: 22 entries were out of date, nearly all because `lake(0067)` now skips the values of
+  unknown Thrift fields. So a damaged header is read from a different byte on: 6 cases joined, 7 now fail cleanly, and
+  16 fail with another exception. The list is from two runs on each of net8.0 and net10.0.
+  In the Lake.Parquet build the test's reader is `LakeRawColumnDataReader`, a stand-in for a helper the package leaves
+  out. It dereferenced a column's metadata without a check, so 59 cases without it failed there and not in the plain
+  build. It now leaves that refusal to `ReadRawAsync`.
+- **The whole suite** (`dotnet test src/Parquet.Test/Parquet.Test.csproj`): net10.0 and net8.0 each 3,176 passed (on `lake(0089)`),
   4 skipped (3 skipped upstream, plus the known hang), 0 failed (pyarrow installed).
 - **bad_data/:** 4 of the 23 are findings (below): `ARROW-GH-41321`, `ARROW-RS-GH-6229-DICTHEADER`,
   `ARROW-RS-GH-6229-LEVELS` and `PARQUET-1481`. Of the other 19, none is a finding: `ARROW-GH-41317` fails cleanly (`IOException`, short read) and
