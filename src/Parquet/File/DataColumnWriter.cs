@@ -45,6 +45,11 @@ class DataColumnWriter {
         FieldPath fullPath,
         WritingColumn<T> wc,
         CancellationToken cancellationToken) where T : struct {
+        if(typeof(T) == typeof(decimal) && !_options.RoundDecimalsToScale)
+            CheckDecimalScale(wc.Values.AsSpan<T, decimal>());
+        using WritingColumn<T>? wallClock = typeof(T) == typeof(DateTime) && IsWallClock(_schemaElement, _options) ? AsWallClock(wc) : null;
+        if(wallClock != null)
+            wc = wallClock;
         // Num_values in the chunk does include null values - I have validated this by dumping spark-generated file.
         ColumnChunk chunk = _footer.CreateColumnChunk(
             _options.CompressionMethod, _stream, _schemaElement.Type!.Value, fullPath, wc.NumValues,
@@ -64,13 +69,77 @@ class DataColumnWriter {
         chunk.MetaData.TotalCompressedSize = metrics.CompressedSize;
         chunk.MetaData.TotalUncompressedSize = metrics.UncompressedSize;
 
+        // the page index and bloom filter, written after the last row group
+        OffsetIndex? offsetIndex = metrics.Locations == null ? null : new OffsetIndex { PageLocations = metrics.Locations };
+        ColumnIndex? columnIndex = metrics.PageStatistics == null ? null : ToColumnIndex(metrics.PageStatistics);
+        Data.BloomFilter? bloomFilter = _options.BloomFilters.TryGetValue(fullPath.ToString(), out double fpp)
+            ? ToBloomFilter(wc.Values, fpp)
+            : null;
+        if(offsetIndex != null || bloomFilter != null)
+            _footer.AddPendingIndexes(new ThriftFooter.PendingIndexes(chunk, columnIndex, offsetIndex, bloomFilter, _encryptor));
+
         return chunk;
+    }
+
+    /// <summary>
+    /// The column index from each data page's statistics: null for a column with no defined order, or when a page
+    /// with values has no bounds (only NaNs), where the offset index is still written.
+    /// </summary>
+    private ColumnIndex? ToColumnIndex(List<(Statistics? Statistics, long NullCount)> pages) {
+        if(Data.ColumnStatisticsRules.SortOrder(_schemaElement) == Data.ColumnSortOrder.Unknown)
+            return null;
+        var index = new ColumnIndex { BoundaryOrder = BoundaryOrder.UNORDERED, NullCounts = new List<long>() };
+        foreach((Statistics? stats, long nullCount) in pages) {
+            bool nullPage = stats == null;
+            if(!nullPage && (stats!.MinValue == null || stats.MaxValue == null))
+                return null;
+            index.NullPages.Add(nullPage);
+            index.MinValues.Add(nullPage ? [] : stats!.MinValue!);
+            index.MaxValues.Add(nullPage ? [] : stats!.MaxValue!);
+            index.NullCounts.Add(nullCount);
+        }
+        return index;
+    }
+
+    /// <summary>
+    /// A bloom filter of the chunk's values, hashed as their PLAIN encoding in the column's physical type, sized for the
+    /// number of distinct values at false positive probability <paramref name="fpp"/>.
+    /// </summary>
+    private Data.BloomFilter ToBloomFilter<T>(ReadOnlySpan<T> values, double fpp) where T : struct {
+        int width = _schemaElement.Type switch {
+            Meta.Type.INT32 or Meta.Type.FLOAT => 4,
+            Meta.Type.INT64 or Meta.Type.DOUBLE => 8,
+            Meta.Type.INT96 => 12,
+            Meta.Type.FIXED_LEN_BYTE_ARRAY => _schemaElement.TypeLength ?? throw new InvalidOperationException("FIXED_LEN_BYTE_ARRAY column without a length"),
+            Meta.Type.BYTE_ARRAY => -1,   // length-prefixed
+            _ => throw new NotSupportedException($"bloom filters are not defined for {_schemaElement.Type} columns ('{_schemaElement.Name}')"),
+        };
+        using MemoryStream ms = _rmsMgr.GetStream();
+        ParquetPlainEncoder.Encode(values, ms, _schemaElement, null);
+        ReadOnlySpan<byte> plain = ms.GetBuffer().AsSpan(0, (int)ms.Length);
+        var hashes = new HashSet<ulong>();
+        for(int i = 0; i < plain.Length;) {
+            int length = width;
+            if(length < 0) {
+                length = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(plain.Slice(i));
+                i += sizeof(int);
+            }
+            hashes.Add(Data.BloomFilter.Hash(plain.Slice(i, length)));
+            i += length;
+        }
+        var filter = new Data.BloomFilter(Data.BloomFilter.OptimalBytes(hashes.Count, fpp));
+        foreach(ulong hash in hashes)
+            filter.InsertHash(hash);
+        return filter;
     }
 
     class ColumnMetrics {
         public int CompressedSize;
         public int UncompressedSize;
         public readonly List<PageHeader> Pages = new();
+        // for the page index (WritePageIndex): each data page's location and statistics (null for a page of nulls)
+        public List<PageLocation>? Locations;
+        public List<(Statistics? Statistics, long NullCount)>? PageStatistics;
 
         public List<Encoding> GetUsedEncodings() {
             var r = new HashSet<Encoding>();
@@ -88,6 +157,39 @@ class DataColumnWriter {
                 }
             }
             return r.ToList();
+        }
+    }
+
+    internal static bool IsWallClock(SchemaElement se, ParquetOptions? options) =>
+        options is { UnadjustedTimestampsAsWallClock: true } && se.LogicalType?.TIMESTAMP is { IsAdjustedToUTC: false };
+
+    /// <summary>
+    /// The column's values as wall-clock times (<see cref="ParquetOptions.UnadjustedTimestampsAsWallClock"/>): each
+    /// value's ticks as they are, marked UTC so that the encoders, statistics, page index and bloom filter take them
+    /// without converting.
+    /// </summary>
+    private static WritingColumn<T> AsWallClock<T>(WritingColumn<T> wc) where T : struct {
+        ReadOnlySpan<DateTime> source = wc.Values.AsSpan<T, DateTime>();
+        var wall = new DateTime[source.Length];
+        for(int i = 0; i < source.Length; i++)
+            wall[i] = DateTime.SpecifyKind(source[i], DateTimeKind.Utc);
+        return WritingColumn<T>.NewWritingColumn(wc.Field, (T[])(object)wall,
+            wc.HasDefinitionLevels ? new ReadOnlyMemory<int>(wc.DefinitionLevels.ToArray()) : (ReadOnlyMemory<int>?)null,
+            wc.HasRepetitionLevels ? new ReadOnlyMemory<int>(wc.RepetitionLevels.ToArray()) : (ReadOnlyMemory<int>?)null);
+    }
+
+    /// <summary>
+    /// A decimal with more fractional digits than the column's scale cannot be written exactly: it is refused unless
+    /// <see cref="ParquetOptions.RoundDecimalsToScale"/> asks for upstream's truncation.
+    /// </summary>
+    private void CheckDecimalScale(ReadOnlySpan<decimal> values) {
+        int scale = _schemaElement.Scale ?? 0;
+        if(scale >= 28)
+            return;
+        foreach(decimal d in values) {
+            if(decimal.Round(d, scale) != d)
+                throw new ParquetException($"value '{d}' has more fractional digits than decimal({_schemaElement.Precision},{scale}) holds; " +
+                    $"set {nameof(ParquetOptions)}.{nameof(ParquetOptions.RoundDecimalsToScale)} to truncate it");
         }
     }
 
@@ -160,6 +262,11 @@ class DataColumnWriter {
         wc.Pack(_options);
 
         var r = new ColumnMetrics();
+        if(_options.WritePageIndex) {
+            r.Locations = new List<PageLocation>();
+            r.PageStatistics = new List<(Statistics?, long)>();
+        }
+        long firstRow = 0;
 
         /*
          * The page header must precede actual data (compressed or not) however, it contains both
@@ -196,6 +303,17 @@ class DataColumnWriter {
                 : entries;
             using MemoryStream ms = GetPageStream(wc, valueCount);
 
+            long pageOffset = _stream.Position;
+            if(r.PageStatistics != null) {
+                // the page's own bounds and null count, for the column index
+                Data.DataColumnStatistics? pageStats = null;
+                if(valueCount > 0) {
+                    pageStats = new Data.DataColumnStatistics(entries - valueCount, null, null, null);
+                    ParquetPlainEncoder.Encode(wc.Values.Slice(valueStart, valueCount), Stream.Null, tse, pageStats);
+                }
+                r.PageStatistics.Add((pageStats?.ToThriftStatistics(tse), entries - valueCount));
+            }
+
             // data page Num_values also does include NULLs
             PageHeader ph = _footer.CreateDataPage(entries, wc.HasDictionary, deltaEncode, byteSplitStreamEncode, out DataPageHeader dph);
             r.Pages.Add(ph);
@@ -231,6 +349,10 @@ class DataColumnWriter {
             // a page's statistics are the chunk's only when it is the chunk's one page
             dph.Statistics = _options.WriteStatistics && !paged ? wc.Statistics.ToThriftStatistics(tse) : null;
             await CompressAndWriteAsync(ph, ms, r, cancellationToken);
+
+            // where the page is (its header and data) and its first row, for the offset index
+            r.Locations?.Add(new PageLocation { Offset = pageOffset, CompressedPageSize = checked((int)(_stream.Position - pageOffset)), FirstRowIndex = firstRow });
+            firstRow += wc.HasRepetitionLevels ? wc.RepetitionLevels.Slice(start, entries).Count(0) : entries;
         }
 
         return r;
