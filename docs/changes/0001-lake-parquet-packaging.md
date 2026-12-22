@@ -30,7 +30,8 @@ upstream file but `LICENSE`, which gains a copyright line for the fork's changes
 
 The fork needs to ship improvements under its own name without renaming upstream's code, which would
 make every rebase conflict, and to move onto newer upstreams, when the maintainer chooses, without
-rewriting upstream's history. See [`../vision.md`](../vision.md).
+rewriting upstream's history. See Lake.NET's
+[`docs/lake-parquet/vision.md`](https://github.com/rtkelly-labs/Lake.NET/blob/main/docs/lake-parquet/vision.md).
 
 Upstream, `aloneguid/parquet-dotnet`, and its owner's account were deleted in November 2026, and the fork left
 GitHub's fork network. Upstream's history is still the base of the stack, with its own hashes, so the stack tool
