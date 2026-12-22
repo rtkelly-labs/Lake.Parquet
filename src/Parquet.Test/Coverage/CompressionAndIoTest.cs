@@ -53,7 +53,7 @@ public class CompressionAndIoTest {
             await Compressor.Instance.Decompress(CompressionMethod.Lzo, new MemoryStream(new byte[4]), 4));
         await Assert.ThrowsAsync<NotSupportedException>(async () =>
             await Compressor.Instance.CompressAsync((CompressionMethod)99, CompressionLevel.Optimal, new MemoryStream(new byte[4])));
-        await Assert.ThrowsAsync<NotSupportedException>(async () =>
+        await Assert.ThrowsAsync<ParquetException>(async () =>
             await Compressor.Instance.Decompress((CompressionMethod)99, new MemoryStream(new byte[4]), 4));
     }
 

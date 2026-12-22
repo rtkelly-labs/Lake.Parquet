@@ -42,4 +42,33 @@ public class StatisticsDecodingTest {
         DataColumnStatistics st64 = await StatisticsOf(new DecimalDataField("d", 15, 3), 123456789.123m, 0.001m);
         Assert.Equal((0.001m, 123456789.123m), ((decimal)st64.MinValue!, (decimal)st64.MaxValue!));
     }
+
+    // too few bytes for the type (ArgumentException), a time no TimeSpan holds (OverflowException), and a decimal in a
+    // BYTE_ARRAY, which reads but whose statistics have no decoder (InvalidDataException)
+    [Theory]
+    [InlineData(Meta.Type.INT64, Meta.ConvertedType.TIME_MICROS, 3)]
+    [InlineData(Meta.Type.INT64, Meta.ConvertedType.TIME_MICROS, 8)]
+    [InlineData(Meta.Type.BYTE_ARRAY, Meta.ConvertedType.DECIMAL, 8)]
+    public async Task Bounds_that_do_not_decode_are_unknown(Meta.Type type, Meta.ConvertedType converted, int length) {
+        using var ms = new MemoryStream();
+        var field = new DataField<long>("c");
+        await using(ParquetWriter writer = await ParquetWriter.CreateAsync(new ParquetSchema(field), ms)) {
+            using ParquetRowGroupWriter rg = writer.CreateRowGroup();
+            await rg.WriteAsync<long>(field, new long[] { 1, 2 });
+        }
+        ms.Position = 0;
+        await using ParquetReader reader = await ParquetReader.CreateAsync(ms, new ParquetOptions { TimeMapping = TimeMapping.TimeSpan });
+        reader.Metadata!.Schema[1].Type = type;
+        reader.Metadata.Schema[1].ConvertedType = converted;
+        reader.Metadata.Schema[1].LogicalType = null;
+        byte[] bytes = new byte[length];
+        Array.Fill(bytes, (byte)0x7F);
+        Meta.Statistics raw = reader.Metadata.RowGroups[0].Columns[0].MetaData!.Statistics!;
+        raw.MinValue = raw.MaxValue = bytes;
+
+        DataColumnStatistics st = reader.OpenRowGroupReader(0).GetStatistics(reader.Schema.GetDataFields()[0])!;
+        Assert.Null(st.MinValue);
+        Assert.Null(st.MaxValue);
+        Assert.Equal(bytes, st.MinBytes);
+    }
 }
