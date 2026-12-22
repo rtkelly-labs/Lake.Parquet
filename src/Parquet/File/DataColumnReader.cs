@@ -203,7 +203,7 @@ class DataColumnReader {
         } else {
             pageMemory = MemoryOwner<byte>.Allocate(ph.CompressedPageSize);
             await using Stream src = _inputStream.Sub(_inputStream.Position, ph.CompressedPageSize);
-            await src.CopyToAsync(pageMemory.Memory, cancellationToken);
+            await src.ReadExactlyAsync(pageMemory.Memory, cancellationToken);
         }
         using MemoryOwner<byte> pageMemoryOwner = pageMemory;
         // v2 pages: repetition then definition levels (RLE, uncompressed, without a length prefix: the lengths are
