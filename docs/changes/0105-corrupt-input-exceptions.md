@@ -30,8 +30,9 @@ for a corrupt file, and errors from below it, were outside the family a caller c
     reaches it.)
   - **F12, below the library:** ZstdSharp's `ZstdException` for a corrupt frame is wrapped in `InvalidDataException`
     (as gzip's and Snappier's own errors already are), at the codec switch.
-  - **F12, statistics:** min/max bytes that do not decode as the column's type (`BitConverter` on too few bytes)
-    failed the whole column read with `ArgumentException`, although statistics are optional and the read does not use
+  - **F12, statistics:** min/max bytes that do not decode as the column's type (`BitConverter` on too few bytes, a TIME
+    that no `TimeSpan` holds, or a decimal in a BYTE_ARRAY, whose statistics have no decoder) failed the whole column read
+    with `ArgumentException`, `OverflowException` or `InvalidDataException`, although statistics are optional and the read does not use
     them. Decision: such statistics are **ignored**: `Min` and `Max` are null (unknown), and `MinBytes`/`MaxBytes` keep
     the raw bytes. This is the conservative behaviour for every consumer: a reader of values loses nothing, and a
     consumer that prunes with statistics (Lake.NET) treats null as "unknown" and keeps the row group, where a decoded
@@ -42,11 +43,14 @@ for a corrupt file, and errors from below it, were outside the family a caller c
 
 ## Evaluation
 
-- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0, two runs each): known findings **289 → 124**.
+- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0, two runs each): known findings **289 → 124** (285 → 122 on
+  `lake(0089)`).
   Taken off: 165 cases: 82 unknown or index page types, 47 Thrift errors, 12 junk statistics, 9 unknown codecs,
   6 second dictionary pages, 6 Zstd errors, 3 missing dictionary headers. F3 and F10–F12 have no cases left. Left: the
   115 schema cases of F4 and the 9 `meta:values=2^28` cases (`any`). No case that read cleanly before fails now.
-- **The whole suite:** net10.0 and net8.0 each 2,825 passed (on `lake(0055)`), 3 skipped (upstream's), 0 failed.
+- **The whole suite:** net10.0 and net8.0 each 3,202 passed (on `lake(0089)`), 3 skipped (upstream's), 0 failed.
+- **Other tests:** `StatisticsDecodingTest.Bounds_that_do_not_decode_are_unknown` fails without the change. The three tests
+  of an unknown codec, an unknown page type and a second dictionary page expect `ParquetException`.
 - **Performance:** none on the read path: the changes are on error paths, plus a try block around Zstd decompression
   and statistics decoding, which costs nothing when nothing is thrown.
 

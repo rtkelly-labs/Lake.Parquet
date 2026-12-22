@@ -28,6 +28,10 @@ file were used to seek, slice and allocate before anything checked them against 
   - **page sizes** (`DataColumnReader.ReadAsync`, for every page, plaintext or encrypted): `compressed_page_size`
     between 0 and what is left of the file, `uncompressed_page_size` not negative (F6);
   - **v2 level lengths** (`ReadDataPageV2Async`): not negative, and together no longer than the page (F6);
+  - **Thrift list, string and binary lengths, and the bloom filter's and page index's** (`StreamExtensions.CheckHolds`,
+    called by `ReadBytesExactly`, `ReadBytesExactlyAsync` and `ReadListHeader`): not negative, and no longer than what
+    is left of the stream (an `IOException`). A list element takes at least one byte, and `Meta/Parquet.cs` sizes a
+    `List<T>` by the count, so a footer of 7 bytes asked for 16 GB. Up to 1024 the stream is not asked;
   - **the uncompressed size is not trusted for more than the data can hold** (`DefaultCompressor`): UNCOMPRESSED checks
     that the page has the bytes before allocating (rather than after, as 0101 did); gzip allocates at most 1032 times
     its input (deflate's limit) and LZ4 at most 255 times (+1 KiB), and the result is sliced to what was decompressed as
@@ -44,13 +48,16 @@ file were used to seek, slice and allocate before anything checked them against 
 
 ## Evaluation
 
-- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0, two runs each): known findings **684 → 423**.
+- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0, two runs each): known findings **684 → 423** (680 → 419 on
+  `lake(0089)`).
   Taken off, by mutation: page `uncompressed=2^28` 37 (they were `any`; now deterministic and clean),
   `compressed=-1` 37, footer length 33, `compressed=intmax` 30
   (including the 14 that PR #2's CI saw fail in `ReadRestAsync`), `uncompressed=intmax` 12, `uncompressed=-1` 12, v2
   `replen`/`deflen` 44, `compressed=0` 11, `meta:values=longmax/intmax/-1` 27, `meta:dataoffset=eof` 9, 7 bit flips and
   2 others. No case that read cleanly before fails now. `any` remains only on the 9 `meta:values=2^28` cases.
-- **The whole suite:** net10.0 and net8.0 each 2,816 passed (on `lake(0055)`), 3 skipped (upstream's), 0 failed.
+- **The whole suite:** net10.0 and net8.0 each 3,187 passed (on `lake(0089)`), 3 skipped (upstream's), 0 failed.
+- **`ThriftEndOfStreamTest`:** a schema list and a string of 2^31 - 1 end in an `IOException` with less than 1 MB
+  allocated. Without the check they end in `OutOfMemoryException`.
 - **Performance:** a few comparisons per column chunk and per page; no copies, no new allocations. Not measurable.
 
 ## Upstream

@@ -382,7 +382,7 @@ public class ParquetRowGroupReader : IDisposable {
             try {
                 ParquetPlainEncoder.TryDecode(minBytes, se, _options, out min);
                 ParquetPlainEncoder.TryDecode(maxBytes, se, _options, out max);
-            } catch(ArgumentException) {
+            } catch(Exception e) when(e is ArgumentException or OverflowException or InvalidDataException) {
                 // statistics are optional: bytes that do not decode as the column's type leave min and max unknown
                 // (MinBytes and MaxBytes keep them), rather than failing the column's read
                 min = max = null;

@@ -63,8 +63,8 @@ public class EncodingEdgesTest {
             ParquetOptions.UseHardwareAcceleration = before;
         }
         short[] shorts = new short[2];
-        Assert.Throws<ArgumentException>(() => ByteStreamSplitEncoder.DecodeOnCpu<int>(new byte[3], new int[1]));
-        Assert.Throws<ArgumentException>(() => ByteStreamSplitEncoder.DecodeHwx<int>(new byte[3], new int[1]));
+        Assert.Throws<InvalidDataException>(() => ByteStreamSplitEncoder.DecodeOnCpu<int>(new byte[3], new int[1]));
+        Assert.Throws<InvalidDataException>(() => ByteStreamSplitEncoder.DecodeHwx<int>(new byte[3], new int[1]));
         Assert.Throws<NotSupportedException>(() => ByteStreamSplitEncoder.DecodeOnCpu<decimal>(new byte[16], new decimal[1]));
         ByteStreamSplitEncoder.DecodeOnCpu<short>(new byte[] { 1, 2, 3, 4 }, shorts);
         Assert.Equal(new short[] { 0x0301, 0x0402 }, shorts);

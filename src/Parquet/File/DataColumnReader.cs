@@ -140,18 +140,23 @@ class DataColumnReader {
         //Dictionary page format: the entries in the dictionary - in dictionary order - using the plain encoding.
         using IMemoryOwner<byte> bytes = await ReadPageDataAsync(ph);
 
-        // the dictionary is sized by its count: each plain-encoded value takes at least its physical width
-        if(ph.DictionaryPageHeader!.NumValues < 0 || ph.DictionaryPageHeader.NumValues * MinPlainBits(_schemaElement!) > bytes.Memory.Length * 8L)
-            throw new ParquetException($"column '{_dataField.Path}': dictionary page of {bytes.Memory.Length} bytes claims {ph.DictionaryPageHeader.NumValues} values, file is corrupt");
+        // the dictionary is sized by its count
+        CheckPlainLength(ph.DictionaryPageHeader!.NumValues, bytes.Memory.Length);
 
         // Dictionary should not contain null values
-        Span<T> dictionary = rc.AllocateDictionary(ph.DictionaryPageHeader!.NumValues);
+        Span<T> dictionary = rc.AllocateDictionary(ph.DictionaryPageHeader.NumValues);
 
         ParquetPlainEncoder.Decode(dictionary, ph.DictionaryPageHeader.NumValues,
                _schemaElement!, bytes.Memory.Span, out int dictionaryOffset);
         // entries not decoded would be whatever the pooled buffer held
         if(dictionaryOffset != ph.DictionaryPageHeader.NumValues)
             throw new ParquetException($"column '{_dataField.Path}': dictionary page holds {dictionaryOffset} of the {ph.DictionaryPageHeader.NumValues} values it claims, file is corrupt");
+    }
+
+    /// <summary>PLAIN values take at least their physical width each; the fixed-width decoders copy what is there and report all.</summary>
+    private void CheckPlainLength(int count, int length) {
+        if(count < 0 || count * MinPlainBits(_schemaElement!) > length * 8L)
+            throw new ParquetException($"column '{_dataField.Path}': page of {length} bytes claims {count} PLAIN values, file is corrupt");
     }
 
     /// <summary>The fewest bits a PLAIN value of this physical type takes: BOOLEAN one, BYTE_ARRAY its length prefix.</summary>
@@ -229,11 +234,7 @@ class DataColumnReader {
         } else {
             pageMemory = MemoryOwner<byte>.Allocate(ph.CompressedPageSize);
             await using Stream src = _inputStream.Sub(_inputStream.Position, ph.CompressedPageSize);
-            int copied = await src.CopyToAsync(pageMemory.Memory, cancellationToken);
-            if(copied < ph.CompressedPageSize) {
-                pageMemory.Dispose();
-                throw new EndOfStreamException($"column '{_dataField.Path}': page has {copied} bytes, but its header declares {ph.CompressedPageSize}. File is most likely truncated or corrupt.");
-            }
+            await src.ReadExactlyAsync(pageMemory.Memory, cancellationToken);
         }
         using MemoryOwner<byte> pageMemoryOwner = pageMemory;
         // v2 pages: repetition then definition levels (RLE, uncompressed, without a length prefix: the lengths are
@@ -298,17 +299,23 @@ class DataColumnReader {
 
         int bitWidth = maxLevel.GetBitWidth();
 
-        return RleBitpackedHybridEncoder.Decode(s, bitWidth, length, out usedLength, dest, pageSize);
+        int read = RleBitpackedHybridEncoder.Decode(s, bitWidth, length, out usedLength, dest, pageSize);
+        if(read < pageSize)
+            throw new ParquetException($"column '{_dataField.Path}': page has {read} levels for {pageSize} values, file is corrupt");
+        return read;
     }
 
     private void ReadColumn<T>(Span<byte> src,
         Encoding encoding, long totalValuesInChunk, int totalValuesInPage,
         ReadingColumn<T> rc)
         where T : struct {
+        int valuesBefore = rc.DefinedValuesRead;
+
         //dictionary encoding uses RLE to encode data
 
         switch(encoding) {
             case Encoding.PLAIN: { // 0
+                    CheckPlainLength(totalValuesInPage, src.Length);
                     ParquetPlainEncoder.Decode(rc.ValuesToReadInto,
                         totalValuesInPage,
                         _schemaElement!, src, out int read);
@@ -387,6 +394,10 @@ class DataColumnReader {
             default:
                 throw new ParquetException($"encoding {encoding} is not supported.");
         }
+
+        // definition levels complete an optional column's read, so values not decoded would be left as the buffer held them
+        if(rc.DefinedValuesRead - valuesBefore < totalValuesInPage)
+            throw new ParquetException($"column '{_dataField.Path}': page holds {rc.DefinedValuesRead - valuesBefore} of the {totalValuesInPage} values it claims, file is corrupt");
     }
 
     /// <summary>
@@ -397,6 +408,7 @@ class DataColumnReader {
     /// </summary>
     private void ReadThroughPlain<T>(Span<byte> src, Encoding encoding, int count, ReadingColumn<T> rc) where T : struct {
         byte[] plain = TranscodeToPlain(src, encoding, count);
+        CheckPlainLength(count, plain.Length);
         ParquetPlainEncoder.Decode(rc.ValuesToReadInto, count, _schemaElement!, plain, out int read);
         rc.MarkValuesRead(read);
     }
@@ -406,20 +418,20 @@ class DataColumnReader {
             case Meta.Type.INT32: {
                     int[] values = new int[count];
                     if(encoding == Encoding.DELTA_BINARY_PACKED) {
-                        DeltaBinaryPackedEncoder.Decode<int>(src, values, count, out _);
+                        count = DeltaBinaryPackedEncoder.Decode<int>(src, values, count, out _);
                     } else {
                         ByteStreamSplitEncoder.Decode<int>(src, values);
                     }
-                    return MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
+                    return MemoryMarshal.AsBytes(values.AsSpan(0, count)).ToArray();
                 }
             case Meta.Type.INT64: {
                     long[] values = new long[count];
                     if(encoding == Encoding.DELTA_BINARY_PACKED) {
-                        DeltaBinaryPackedEncoder.Decode<long>(src, values, count, out _);
+                        count = DeltaBinaryPackedEncoder.Decode<long>(src, values, count, out _);
                     } else {
                         ByteStreamSplitEncoder.Decode<long>(src, values);
                     }
-                    return MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
+                    return MemoryMarshal.AsBytes(values.AsSpan(0, count)).ToArray();
                 }
             case Meta.Type.FIXED_LEN_BYTE_ARRAY when encoding == Encoding.BYTE_STREAM_SPLIT: {
                     // stream j holds byte j of every value
