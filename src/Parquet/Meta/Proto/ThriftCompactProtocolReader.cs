@@ -41,7 +41,7 @@ class ThriftCompactProtocolReader {
         int shift = 0;
 
         while(true) {
-            byte b = (byte)_inputStream.ReadByte();
+            byte b = ReadVarIntByte(shift, 35);
             result |= (uint)(b & 0x7f) << shift;
             if((b & 0x80) != 0x80) {
                 break;
@@ -61,7 +61,7 @@ class ThriftCompactProtocolReader {
         int shift = 0;
         ulong result = 0;
         while(true) {
-            byte b = (byte)_inputStream.ReadByte();
+            byte b = ReadVarIntByte(shift, 70);
             result |= (ulong)(b & 0x7f) << shift;
             if((b & 0x80) != 0x80) {
                 break;
@@ -70,6 +70,25 @@ class ThriftCompactProtocolReader {
         }
 
         return result;
+    }
+
+    private byte ReadVarIntByte(int shift, int maxShift) {
+        if(shift >= maxShift) {
+            throw new ThriftProtocolException("Invalid data in Thrift header. File is most likely corrupt (varint is too long).");
+        }
+        int b = _inputStream.ReadByte();
+        if(b < 0) {
+            throw new EndOfStreamException("Unexpected end of stream while reading a Thrift varint. File is most likely truncated or corrupt.");
+        }
+        return (byte)b;
+    }
+
+    private byte ReadHeaderByte() {
+        int b = _inputStream.ReadByte();
+        if(b < 0) {
+            throw new EndOfStreamException("Unexpected end of stream while reading a Thrift header or element. File is most likely truncated or corrupt.");
+        }
+        return (byte)b;
     }
 
     public bool ReadBool() {
@@ -128,7 +147,7 @@ class ThriftCompactProtocolReader {
     public bool ReadNextField(out short fieldId, out CompactType compactType) {
 
         // Read a field header off the wire.
-        byte header = (byte)_inputStream.ReadByte();
+        byte header = ReadHeaderByte();
 
         // if it's a stop, then we can return immediately, as the struct is over.
         if((CompactType)header == CompactType.Stop) {
@@ -160,22 +179,29 @@ class ThriftCompactProtocolReader {
         true size.
         */
 
-        byte sizeAndType = (byte)_inputStream.ReadByte();
+        byte sizeAndType = ReadHeaderByte();
         int size = (sizeAndType >> 4) & 0x0f;
         if(size == 15) {
             size = (int)ReadVarInt32();
+            _inputStream.CheckHolds(size); // an element takes at least a byte
         }
         elementType = (CompactType)(byte)(sizeAndType & 0x0f);
         return size;
     }
 
-    public void SkipField(CompactType compactType) {
+    // Thrift's own default. No Parquet structure nests deeper, and skipping one recurses.
+    private const int MaxSkipDepth = 64;
+
+    public void SkipField(CompactType compactType, int depth = 0) {
+        if(depth > MaxSkipDepth) {
+            throw new ThriftProtocolException("Invalid data in Thrift header. File is most likely corrupt (an unknown field nests too deeply).");
+        }
         switch(compactType) {
             case CompactType.BooleanTrue:
             case CompactType.BooleanFalse:
                 break;
             case CompactType.Byte:
-                _inputStream.Seek(1, SeekOrigin.Current);
+                ReadHeaderByte();
                 break;
             case CompactType.I16:
                 ReadI16();
@@ -194,13 +220,13 @@ class ThriftCompactProtocolReader {
                 ReadBinary();
                 break;
             case CompactType.Uuid:
-                _inputStream.Seek(16, SeekOrigin.Current);
+                _inputStream.ReadBytesExactly(16);
                 break;
             case CompactType.Struct:
                 // each field's value is skipped too, or the next field header is read from the middle of a value
                 StructBegin();
                 while(ReadNextField(out _, out CompactType fieldType)) {
-                    SkipField(fieldType);
+                    SkipField(fieldType, depth + 1);
                 }
                 StructEnd();
                 break;
@@ -208,16 +234,16 @@ class ThriftCompactProtocolReader {
             case CompactType.Set:
                 int elementCount = ReadListHeader(out CompactType elementType);
                 for(int i = 0; i < elementCount; i++) {
-                    SkipElement(elementType);
+                    SkipElement(elementType, depth + 1);
                 }
                 break;
             case CompactType.Map:
                 int pairCount = (int)ReadVarInt32();
                 if(pairCount > 0) {
-                    byte keyAndValue = (byte)_inputStream.ReadByte();
+                    byte keyAndValue = ReadHeaderByte();
                     for(int i = 0; i < pairCount; i++) {
-                        SkipElement((CompactType)(keyAndValue >> 4));
-                        SkipElement((CompactType)(keyAndValue & 0x0f));
+                        SkipElement((CompactType)(keyAndValue >> 4), depth + 1);
+                        SkipElement((CompactType)(keyAndValue & 0x0f), depth + 1);
                     }
                 }
                 break;
@@ -227,10 +253,10 @@ class ThriftCompactProtocolReader {
     }
 
     /// <summary>A list, set or map element: a boolean there is a byte of its own, not part of a field header.</summary>
-    private void SkipElement(CompactType elementType) {
+    private void SkipElement(CompactType elementType, int depth) {
         if(elementType is CompactType.BooleanTrue or CompactType.BooleanFalse)
-            _inputStream.ReadByte();
+            ReadHeaderByte();
         else
-            SkipField(elementType);
+            SkipField(elementType, depth);
     }
 }

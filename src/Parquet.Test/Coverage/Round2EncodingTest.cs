@@ -269,7 +269,7 @@ public class Round2EncodingTest {
 
     [Fact]
     public void Thrift_reader_refuses_a_field_of_no_known_type() {
-        var reader = new ThriftCompactProtocolReader(new MemoryStream(new byte[] { 0x0E, 0x02, 0x00 }));
+        var reader = new ThriftCompactProtocolReader(new MemoryStream(new byte[] { 0x0E, 0x06, 0x00 }));
         Assert.Throws<ThriftProtocolException>(() => KeyValue.Read(reader));
     }
 

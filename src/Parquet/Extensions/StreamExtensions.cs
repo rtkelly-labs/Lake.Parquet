@@ -43,7 +43,17 @@ static class StreamExtensions {
         return BitConverter.ToInt64(tmp, 0);
     }
 
+    /// <summary>
+    /// Refuses a length read from the file that the rest of the stream cannot hold, before it sizes an allocation. One of
+    /// up to 1024 is not worth asking the stream for.
+    /// </summary>
+    public static void CheckHolds(this Stream s, int count) {
+        if(count < 0 || (count > 1024 && count > s.Length - s.Position))
+            throw new IOException($"length {count} does not fit in what is left of the stream. File is most likely truncated or corrupt.");
+    }
+
     public static byte[] ReadBytesExactly(this Stream s, int count) {
+        s.CheckHolds(count);
         byte[] tmp = new byte[count];
         int read = 0;
         while(read < count) {
@@ -65,6 +75,7 @@ static class StreamExtensions {
         new ReadSpanSubStream(memory.Slice((int)start, (int)length));
 
     public static async Task<byte[]> ReadBytesExactlyAsync(this Stream s, int count) {
+        s.CheckHolds(count);
         byte[] tmp = new byte[count];
 #if NET7_0_OR_GREATER
         await s.ReadExactlyAsync(tmp, 0, count);
