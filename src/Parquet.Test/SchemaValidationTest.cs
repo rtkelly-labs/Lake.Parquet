@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Parquet.Meta;
 using Parquet.Meta.Proto;
@@ -55,5 +56,19 @@ public class SchemaValidationTest {
             await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file));
             _ = reader.Schema;
         });
+    }
+
+    /// <summary>The string column inside so many structs. A footer of about 600 KB held enough to overflow the stack.</summary>
+    static async Task<ParquetSchema> ReadNestedAsync(int structs) {
+        byte[] file = WithFooter(await WriteAsync(), meta => meta.Schema.InsertRange(1, Enumerable.Range(0, structs)
+            .Select(_ => new SchemaElement { Name = "g", NumChildren = 1, RepetitionType = FieldRepetitionType.OPTIONAL })));
+        await using ParquetReader reader = await ParquetReader.CreateAsync(new MemoryStream(file));
+        return reader.Schema;
+    }
+
+    [Fact]
+    public async Task A_schema_that_nests_too_deeply_fails() {
+        Assert.Equal(100, Assert.Single((await ReadNestedAsync(100)).GetDataFields()).MaxDefinitionLevel - 1);
+        await Assert.ThrowsAsync<ParquetException>(() => ReadNestedAsync(100_000));
     }
 }

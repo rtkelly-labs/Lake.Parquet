@@ -27,6 +27,12 @@ runs and indexes inside the encoded data, were used without checking them agains
     DOUBLE, 12 for INT96, the type length for FIXED_LEN_BYTE_ARRAY; ARROW-RS-GH-6229-DICTHEADER), and the page must
     decode to exactly that many entries: entries not decoded were left as the pooled buffer held them, and a data page
     could index them. `ParquetException`.
+  - **values and levels a page lacks** (`DataColumnReader`): a page's bytes hold its PLAIN values at that same minimum
+    width (`CheckPlainLength`, which the dictionary page shares), it has a level for each value, and its decoder
+    produces as many values as the page has. The fixed-width PLAIN decoders copy what is there and report all of it, and
+    an optional column's read completes from its definition levels, so a short page returned what the (pooled) buffer
+    held before: values of another file read in the same process. `ParquetException`. Columns decoded through PLAIN
+    (`TranscodeToPlain`) pass on the count they decoded, not zeros for the rest.
   - **dictionary indexes** (`ReadingColumn.Checkpoint`): each index is inside the dictionary, and indexes need a
     dictionary: a dictionary-encoded data page in a chunk without a dictionary page left its values unwritten (pooled
     memory), and for an optional or repeated column the definition levels still completed the read, so it returned
@@ -62,18 +68,21 @@ runs and indexes inside the encoded data, were used without checking them agains
   dictionary-encoded string column whose footer loses its `dictionary_page_offset` (it read back pooled memory as
   values); its dictionary page claiming 3 and 5 entries where it holds 2 in 17 bytes (both read cleanly before); and
   DELTA_LENGTH_BYTE_ARRAY and DELTA_BYTE_ARRAY lengths cut off in the first and in a later block's bit widths
-  (`ArgumentOutOfRangeException` before).
+  (`ArgumentOutOfRangeException` before). An optional INT32 column whose PLAIN page is cut short, whose definition levels
+  run out, or whose DELTA_BINARY_PACKED header claims fewer values than the page: all three read without an error before.
+  `EncodingEdgesTest` expects `InvalidDataException` for a short BYTE_STREAM_SPLIT page.
 
 ## Evaluation
 
-- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0, two runs each): known findings **423 → 289**.
+- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0, two runs each): known findings **423 → 289** (419 → 285 on
+  `lake(0089)`).
   Taken off: 134 cases, every one whose innermost frame was a decoder or a count (59 `ArgumentOutOfRangeException`, 53
   `IndexOutOfRangeException`, 12 `OutOfMemoryException`, 8 `ArgumentException`, and 2 that now fail earlier), among
   them the three bad_data files ARROW-GH-41321, ARROW-RS-GH-6229-DICTHEADER and ARROW-RS-GH-6229-LEVELS; by mutation,
   page `values=-1/intmax/0` 65, `uncompressed=0`/`compressed=0` 21, wrong encodings 8, footer edits 26, one `v2.compressed=false` page and 10 bit flips.
   F8 and F9 have no cases left. No case that read cleanly before fails now, and the dictionary width, decoded-count,
   missing-dictionary and bit-width checks change no case's outcome.
-- **The whole suite:** net10.0 and net8.0 each 2,825 passed (on `lake(0055)`), 3 skipped (upstream's), 0 failed.
+- **The whole suite:** net10.0 and net8.0 each 3,199 passed (on `lake(0089)`), 3 skipped (upstream's), 0 failed.
 - **Performance:** no performance claim is made; no BenchmarkDotNet comparison against upstream was run. The checks
   are one comparison per value or run, beside the bounds check the JIT already makes. An informal Stopwatch read of
   8 M rows (an int32 dictionary column, a string column, a nullable int64 column with a third nulls; snappy, written
