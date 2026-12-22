@@ -164,6 +164,9 @@ candidate fix of its own, to be made as a separate change that upstream could ta
   On `lake(0089)` the list has 714: 22 entries were out of date, nearly all because `lake(0067)` now skips the values of
   unknown Thrift fields. So a damaged header is read from a different byte on: 6 cases joined, 7 now fail cleanly, and
   16 fail with another exception. The list is from two runs on each of net8.0 and net10.0.
+  In the Lake.Parquet build the test's reader is `LakeRawColumnDataReader`, a stand-in for a helper the package leaves
+  out. It dereferenced a column's metadata without a check, so 59 cases without it failed there and not in the plain
+  build. It now leaves that refusal to `ReadRawAsync`.
 - **The whole suite** (`dotnet test src/Parquet.Test/Parquet.Test.csproj`): net10.0 and net8.0 each 3,176 passed (on `lake(0089)`),
   4 skipped (3 skipped upstream, plus the known hang), 0 failed (pyarrow installed).
 - **bad_data/:** 4 of the 23 are findings (below): `ARROW-GH-41321`, `ARROW-RS-GH-6229-DICTHEADER`,
