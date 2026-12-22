@@ -27,10 +27,11 @@ counts), for the columns where the format gives a bound.
 
 ## Evaluation
 
-- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0, two runs each): known findings **9 → 1**. The 8
+- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0, two runs each): known findings **9 → 1**, on
+  `lake(0055)` and on `lake(0089)`. The 8
   `meta:values=2^28` cases of flat columns now fail with `ParquetException` before allocating; the class runs in about
   5 s instead of 20–30 s, because nothing allocates gigabytes any more. No case that read cleanly before fails now.
-- **The whole suite:** net10.0 and net8.0 each 2,828 passed (on `lake(0055)`), 3 skipped (upstream's), 0 failed.
+- **The whole suite:** net10.0 and net8.0 each 3,206 passed (on `lake(0089)`), 3 skipped (upstream's), 0 failed.
 - **Performance:** one comparison per column chunk.
 
 ## Upstream
