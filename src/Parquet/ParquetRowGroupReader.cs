@@ -12,6 +12,7 @@ using Parquet.Encodings;
 using Parquet.Extensions;
 using Parquet.File;
 using Parquet.Meta;
+using Parquet.Meta.Proto;
 using Parquet.Schema;
 using SType = System.Type;
 
@@ -124,10 +125,10 @@ public class ParquetRowGroupReader : IDisposable {
             throw new ArgumentException($"Repetition levels buffer is required for field '{field.Path}' ({nameof(Field.MaxRepetitionLevel)} = {field.MaxRepetitionLevel})");
 
         if(definitionLevels != null && definitionLevels.Value.Length < numValues)
-            throw new ArgumentException($"Definition levels buffer is too small for field '{field.Path}' (length {definitionLevels.Value.Length} < numValues {RowCount})");
+            throw new ArgumentException($"Definition levels buffer is too small for field '{field.Path}' (length {definitionLevels.Value.Length} < numValues {numValues})");
 
         if(repetitionLevels != null && repetitionLevels.Value.Length < numValues)
-            throw new ArgumentException($"Repetition levels buffer is too small for field '{field.Path}' (length {repetitionLevels.Value.Length} < numValues {RowCount})");
+            throw new ArgumentException($"Repetition levels buffer is too small for field '{field.Path}' (length {repetitionLevels.Value.Length} < numValues {numValues})");
 
         var columnReader = new DataColumnReader(field, _stream,
             columnChunk, ReadColumnStatistics(columnChunk), _footer, _options,
@@ -135,6 +136,11 @@ public class ParquetRowGroupReader : IDisposable {
 
         using var rc = new ReadingColumn<T>(field, values, definitionLevels, repetitionLevels);
         await columnReader.ReadAsync(rc, cancellationToken);
+        if(typeof(T) == typeof(DateTime) && _footer.GetSchemaElement(columnChunk) is { } wallSe && File.DataColumnWriter.IsWallClock(wallSe, _options)) {
+            Span<DateTime> read = values.Span.AsSpan<T, DateTime>();
+            for(int i = 0; i < read.Length; i++)
+                read[i] = DateTime.SpecifyKind(read[i], DateTimeKind.Unspecified);
+        }
     }
 
     /// <summary>
@@ -209,7 +215,9 @@ public class ParquetRowGroupReader : IDisposable {
         // allocate memory for non-nullable values and definition levels, which will be used to reconstruct nullable values
         using IMemoryOwner<T> nonNullMemory = MemoryOwner<T>.Allocate(values.Length);
         // a required column has no definition levels to read, so nothing overwrites what the pool left in the buffer
-        using IMemoryOwner<int> definitionLevels = MemoryOwner<int>.Allocate((int)RowCount,
+        // one level per value slot: a repeated column has more of them than rows
+        int rows = (int)GetColumnMetaData(field).NumValues;
+        using IMemoryOwner<int> definitionLevels = MemoryOwner<int>.Allocate(rows,
             field.MaxDefinitionLevel > 0 ? AllocationMode.Default : AllocationMode.Clear);
 
         // read non-null version of the column along with definition levels
@@ -220,7 +228,6 @@ public class ParquetRowGroupReader : IDisposable {
         Span<T> nonNullSpan = nonNullMemory.Memory.Span;
         Span<int> dlSpan = definitionLevels.Memory.Span;
         int maxDl = field.MaxDefinitionLevel;
-        int rows = (int)RowCount;
         if(dlSpan.Slice(0, rows).Count(maxDl) == rows) {
             // no nulls (counted vectorised): values in order, without a branch and a dependent index per value
             for(int i = 0; i < rows; i++)
@@ -244,9 +251,9 @@ public class ParquetRowGroupReader : IDisposable {
 
         // short path for non-nullable strings for performance reasons
 
-        if(field.IsNullable) {
+        if(field.MaxDefinitionLevel > 0) {
 
-            using IMemoryOwner<int>? definitionlevels = MemoryOwner<int>.Allocate(field.MaxDefinitionLevel > 0 ? (int)RowCount : 0);
+            using IMemoryOwner<int>? definitionlevels = MemoryOwner<int>.Allocate((int)GetColumnMetaData(field).NumValues);
             using IMemoryOwner<ReadOnlyMemory<char>> rawValues = MemoryOwner<ReadOnlyMemory<char>>.Allocate(values.Length);
 
             await ReadRawAsync(field, rawValues.Memory, definitionlevels.Memory, repetitionLevels, cancellationToken);
@@ -256,7 +263,7 @@ public class ParquetRowGroupReader : IDisposable {
             Span<ReadOnlyMemory<char>> valueSpan = rawValues.Memory.Span;
             int vi = 0;
             for(int i = 0; i < dlSpan.Length; i++) {
-                if(dlSpan[i] == 0) {
+                if(dlSpan[i] < field.MaxDefinitionLevel) {
                     values.Span[i] = null;
                 } else {
                     values.Span[i] = new string(valueSpan[vi++].Span);
@@ -285,9 +292,9 @@ public class ParquetRowGroupReader : IDisposable {
 
         // short path for non-nullable strings for performance reasons
 
-        if(field.IsNullable) {
+        if(field.MaxDefinitionLevel > 0) {
 
-            using IMemoryOwner<int>? definitionlevels = MemoryOwner<int>.Allocate(field.MaxDefinitionLevel > 0 ? (int)RowCount : 0);
+            using IMemoryOwner<int>? definitionlevels = MemoryOwner<int>.Allocate((int)GetColumnMetaData(field).NumValues);
             using IMemoryOwner<ReadOnlyMemory<byte>> rawValues = MemoryOwner<ReadOnlyMemory<byte>>.Allocate(values.Length);
 
             await ReadRawAsync(field, rawValues.Memory, definitionlevels.Memory, repetitionLevels, cancellationToken);
@@ -297,7 +304,7 @@ public class ParquetRowGroupReader : IDisposable {
             Span<ReadOnlyMemory<byte>> valueSpan = rawValues.Memory.Span;
             int vi = 0;
             for(int i = 0; i < dlSpan.Length; i++) {
-                if(dlSpan[i] == 0) {
+                if(dlSpan[i] < field.MaxDefinitionLevel) {
                     values.Span[i] = null;
                 } else {
                     values.Span[i] = valueSpan[vi++].ToArray();
@@ -406,6 +413,78 @@ public class ParquetRowGroupReader : IDisposable {
     public DataColumnStatistics? GetStatistics(DataField field) {
         ColumnChunk cc = GetMetadata(field) ?? throw new ParquetException($"'{field.Path}' does not exist in this file");
         return ReadColumnStatistics(cc);
+    }
+
+    /// <summary>
+    /// The column's column index, from the file's page index: each data page's minimum and maximum (in the column's
+    /// physical type, PLAIN-encoded), whether it holds only nulls, and its null count. Null when the file has none
+    /// for this column.
+    /// </summary>
+    public async Task<ColumnIndex?> ReadColumnIndexAsync(DataField field, CancellationToken cancellationToken = default) {
+        ColumnChunk cc = GetMetadata(field) ?? throw new ParquetException($"'{field.Path}' does not exist in this file");
+        if(cc.ColumnIndexOffset is not long offset || cc.ColumnIndexLength is not int length)
+            return null;
+        using var ms = new MemoryStream(await ReadIndexModuleAsync(cc, offset, length, Encryption.ModuleType.ColumnIndex));
+        return ColumnIndex.Read(new ThriftCompactProtocolReader(ms));
+    }
+
+    /// <summary>
+    /// The column's offset index, from the file's page index: where each data page starts in the file, its size and the
+    /// index of its first row. Null when the file has none for this column.
+    /// </summary>
+    public async Task<OffsetIndex?> ReadOffsetIndexAsync(DataField field, CancellationToken cancellationToken = default) {
+        ColumnChunk cc = GetMetadata(field) ?? throw new ParquetException($"'{field.Path}' does not exist in this file");
+        if(cc.OffsetIndexOffset is not long offset || cc.OffsetIndexLength is not int length)
+            return null;
+        using var ms = new MemoryStream(await ReadIndexModuleAsync(cc, offset, length, Encryption.ModuleType.OffsetIndex));
+        return OffsetIndex.Read(new ThriftCompactProtocolReader(ms));
+    }
+
+    /// <summary>
+    /// The column chunk's split block bloom filter, which says whether a value may be in the chunk. Null when the file
+    /// has none for this column.
+    /// </summary>
+    public async Task<BloomFilter?> ReadBloomFilterAsync(DataField field, CancellationToken cancellationToken = default) {
+        ColumnChunk cc = GetMetadata(field) ?? throw new ParquetException($"'{field.Path}' does not exist in this file");
+        if(cc.MetaData?.BloomFilterOffset is not long offset)
+            return null;
+        Encryption.ColumnDecryptor? decryptor = _decryptor?.ForColumn(cc, _ordinal, _rowGroup.Columns.IndexOf(cc));
+        _stream.Seek(offset, SeekOrigin.Begin);
+        BloomFilterHeader header;
+        byte[] bitset;
+        if(decryptor != null) {
+            using(var hs = new MemoryStream(decryptor.Module(_stream, Encryption.ModuleType.BloomFilterHeader)))
+                header = BloomFilterHeader.Read(new ThriftCompactProtocolReader(hs));
+            bitset = decryptor.Module(_stream, Encryption.ModuleType.BloomFilterBitset);
+        } else if(cc.MetaData.BloomFilterLength is int length) {
+            // header and bitset together (bloom_filter_length, which newer writers set)
+            using var ms = new MemoryStream(await _stream.ReadBytesExactlyAsync(length));
+            header = BloomFilterHeader.Read(new ThriftCompactProtocolReader(ms));
+            bitset = new byte[header.NumBytes < 0 || header.NumBytes > length ? throw new ParquetException($"bloom filter of '{field.Path}' claims {header.NumBytes} bytes in {length}") : header.NumBytes];
+            ms.ReadExactly(bitset);
+        } else {
+            header = BloomFilterHeader.Read(new ThriftCompactProtocolReader(_stream));
+            bitset = header.NumBytes < 0 || header.NumBytes > _stream.Length - _stream.Position
+                ? throw new ParquetException($"bloom filter of '{field.Path}' claims {header.NumBytes} bytes")
+                : await _stream.ReadBytesExactlyAsync(header.NumBytes);
+        }
+        if(header.Algorithm.BLOCK == null || header.Hash.XXHASH == null || header.Compression.UNCOMPRESSED == null)
+            throw new NotSupportedException($"bloom filter of '{field.Path}': only split block filters hashed with xxHash64, uncompressed, are defined");
+        if(bitset.Length != header.NumBytes || bitset.Length == 0 || bitset.Length % BloomFilter.BlockBytes != 0)
+            throw new ParquetException($"bloom filter of '{field.Path}' is {bitset.Length} bytes, not a whole number of {BloomFilter.BlockBytes}-byte blocks");
+        return new BloomFilter(bitset);
+    }
+
+    private async Task<byte[]> ReadIndexModuleAsync(ColumnChunk cc, long offset, int length, Encryption.ModuleType type) {
+        if(offset < 0 || length <= 0 || offset > _stream.Length - length)
+            throw new ParquetException($"{type} of '{string.Join(".", cc.MetaData?.PathInSchema ?? [])}' lies outside the file (offset {offset}, length {length})");
+        _stream.Seek(offset, SeekOrigin.Begin);
+        byte[] data = await _stream.ReadBytesExactlyAsync(length);
+        Encryption.ColumnDecryptor? decryptor = _decryptor?.ForColumn(cc, _ordinal, _rowGroup.Columns.IndexOf(cc));
+        if(decryptor == null)
+            return data;
+        using var ms = new MemoryStream(data);
+        return decryptor.Module(ms, type);
     }
 
     /// <summary>
