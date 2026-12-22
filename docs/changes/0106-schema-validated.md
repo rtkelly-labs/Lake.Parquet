@@ -18,9 +18,12 @@ A fix for finding F4 of [0100](0100-malformed-file-tests.md): the footer's schem
   `DecimalDataField`); a physical type the format does not define (PARQUET-1481) threw `NotSupportedException`.
 - **Change:**
   - `ThriftSchemaTree`: an empty list, or a parent whose `num_children` asks for more elements than the list has left,
-    is a `ParquetException`.
+    is a `ParquetException`. So is a schema that nests more than 256 levels: building the tree and the model schema
+    recurses, and a file of about 600 KB overflowed the stack, which ends the process and cannot be caught. The tree is
+    built first, so its check bounds both.
   - `ThriftFooter.CreateModelSchema`: an `ArgumentException` from the model's own validation while the file's schema
-    is built becomes a `ParquetException` ("the file's schema is invalid: …", with the original as the inner
+    is built, an `IndexOutOfRangeException` from `SchemaEncoder` (a map or list without its children) or an
+    `InvalidOperationException` (an element that is neither a column nor a group) becomes a `ParquetException` ("the file's schema is invalid: …", with the original as the inner
     exception). The model's checks stay where they are and keep throwing `ArgumentException` for code that builds a
     schema itself; only the file-reading boundary translates them.
   - `SchemaEncoder.TryBuildDataField`: a physical type outside the `Type` enum is a `ParquetException` ("unknown
@@ -35,13 +38,16 @@ A fix for finding F4 of [0100](0100-malformed-file-tests.md): the footer's schem
 
 - **Test:** `SchemaValidationTest`: a string column's physical type set to 99 under a STRING or INTEGER(32) logical
   type, or a UTF8 converted type, fails with `ParquetException` when the schema is read (it was accepted before).
+  A column inside 100 structs reads; inside 100,000 it fails (it ended the process before). Three tests of a childless
+  map container, a childless repeated group and an unknown physical type expect `ParquetException`.
 
-- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0, two runs each): known findings **124 → 9**.
+- **Malformed-file tests** (`MalformedFileTest`, net8.0 and net10.0, two runs each): known findings **124 → 9** (122 → 9 on
+  `lake(0089)`).
   Taken off: all 115 cases of F4 (79 `ThriftSchemaTree`, 19 roots without fields, 9 unknown physical types including
   `bad_data/PARQUET-1481.parquet`, 8 decimals). Left: the 9 `meta:values=2^28` cases (`any`). No case that read
   cleanly before fails now (the corpus counts a `ParquetException` as clean, so the earlier check of an undefined type
   under an annotation moves no case).
-- **The whole suite:** net10.0 and net8.0 each 2,828 passed (on `lake(0055)`), 3 skipped (upstream's), 0 failed.
+- **The whole suite:** net10.0 and net8.0 each 3,206 passed (on `lake(0089)`), 3 skipped (upstream's), 0 failed.
 - **Performance:** none: footer parsing only, a comparison per schema element.
 
 ## Upstream
@@ -51,6 +57,7 @@ Not yet proposed. Upstream accepts only hand-written issues and pull requests: a
 
 ## Compatibility
 
-A file with a corrupt schema throws `ParquetException` instead of `ArgumentOutOfRangeException`, `ArgumentException`
-or `NotSupportedException` (for an undefined physical type). Valid files, and files using a defined type the library
+A file with a corrupt schema throws `ParquetException` instead of `ArgumentOutOfRangeException`, `ArgumentException`,
+`IndexOutOfRangeException`, `InvalidOperationException` or `NotSupportedException` (for an undefined physical type).
+A schema of more than 256 levels is refused; no writer is known to produce one. Valid files, and files using a defined type the library
 does not support, behave as before.

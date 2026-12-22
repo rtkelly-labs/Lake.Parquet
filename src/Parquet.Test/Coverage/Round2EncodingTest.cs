@@ -282,7 +282,7 @@ public class Round2EncodingTest {
 
     [Fact]
     public void A_map_container_without_a_key_and_a_value_is_refused() {
-        Assert.Throws<IndexOutOfRangeException>(() => SchemaOf(Root(1),
+        Assert.Throws<ParquetException>(() => SchemaOf(Root(1),
             new SchemaElement { Name = "m", NumChildren = 1, ConvertedType = ConvertedType.MAP, RepetitionType = FieldRepetitionType.OPTIONAL },
             new SchemaElement { Name = "key_value", NumChildren = 1, RepetitionType = FieldRepetitionType.REPEATED },
             new SchemaElement { Name = "key", Type = Type.INT32, RepetitionType = FieldRepetitionType.REQUIRED }));
